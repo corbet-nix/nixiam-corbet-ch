@@ -1,12 +1,13 @@
 # modules/posix.nix
 #
-# The POSIX identity registry: a fleet-wide table of "this name is uid N,
+# The POSIX identity registry: a cross-host table of "this name is uid N,
 # gid M, and behaves like THIS at startup" -- and, generated straight from
 # that same table, the Kubernetes securityContext each identity implies.
-# Nothing else in this repo (or its sibling nix* repos) should ever declare
-# a raw uid/gid number a second time next to a dataset path or a pod spec;
-# it declares a NAME here instead, and reads the number back through
-# `config.nixid.posix.identities.<name>` or `.podSecurity.<name>`.
+# Nothing else in an operator's configuration (this repo's own sibling nix*
+# repos included) should ever declare a raw uid/gid number a second time
+# next to a dataset path or a pod spec; it declares a NAME here instead,
+# and reads the number back through `config.nixiam.posix.identities.<name>`
+# or `.podSecurity.<name>`.
 #
 # THIS MODULE IS PURE DATA. Read that literally: no `systemd.services`, no
 # `environment.systemPackages`, no `pkgs` argument at all, not even a
@@ -14,15 +15,14 @@
 # runs, writes a file, or touches `/etc/passwd`. That is a deliberate
 # boundary, not an oversight, for two reasons:
 #
-#   1. This is meant to be imported by EVERY host in a fleet, including the
+#   1. This is meant to be imported by EVERY host, including the
 #      smallest one -- a single-purpose, memory-hardened VPS running at
 #      ~1 GB of RAM with nothing to spare for a service it doesn't need.
 #      Such a host may import this module purely so its own few identities
-#      type-check against the same registry the rest of the fleet uses,
-#      without paying for (or even being able to run) whatever the fuller
-#      "SHAPE"/"DELIVERY" half of this design turns into elsewhere
-#      (the sibling repo that actually walks datasets and calls chown).
-#      A module that stays pure data costs that host nothing to import.
+#      type-check against the same registry every other host uses,
+#      without paying for (or even being able to run) whatever this same
+#      repo's `lldap.nix`/`pocket-id.nix` need. A module that stays pure
+#      data costs that host nothing to import.
 #   2. The moment this module grows a systemd unit "just this once" (a
 #      reconcile oneshot, a validation script, anything with an ExecStart),
 #      the boundary that makes reason (1) true is gone, permanently -- every
@@ -31,22 +31,36 @@
 #      If a future need genuinely wants automation over this data (walking
 #      `identities` and calling `chown`, say), that automation belongs in
 #      the module that already knows about paths and datasets -- never
-#      here. Concretely: nixid answers "who" (this module); the sibling
-#      module answers "where, and what shape" and is the one thing allowed
-#      to consume this one, never the other way around. If this module
-#      ever imports a path, a pool name, or a `pkgs.writeShellScript`, that
-#      is this design failing, not a convenience.
+#      here. Concretely: this registry answers "who"; a sibling module
+#      elsewhere answers "where, and what shape" and is the one thing
+#      allowed to consume this one, never the other way around. If this
+#      module ever imports a path, a pool name, or a `pkgs.writeShellScript`,
+#      that is this design failing, not a convenience.
 #
 # This is no longer just an argument in prose. checks/default.nix's `posix-purity` group fails
 # `nix flake check` if this file's own function ever binds a `pkgs` argument, or if composing
-# `nixosModules.posix` alone (see examples/registry-only-host) ever changes `systemd.services` or
-# `environment.systemPackages` relative to the identical system with this module absent entirely
-# -- see that file's own header for exactly what it proves and how it proves its own proof isn't
-# vacuous. This repo also ships two real services (lldap.nix, pocket-id.nix) that answer a
-# completely different question -- a human's login credential, not a host/container uid/gid --
-# and share only this repo and the `nixid.*` prefix with this module. See README's "Two scopes,
-# one repo" section for why that cohabitation is fine precisely because this header's promise is
-# both true and now checked, not merely asserted.
+# `nixosModules.posix` alone (see examples/posix-registry) ever changes `systemd.services` or
+# `environment.systemPackages` relative to the identical system with this module absent entirely.
+#
+# This module used to live in its own repository, nixposix, split out of THIS repo (nixiam, at the
+# time still named nixid) on the reasoning that a pure uid/gid table has nothing to do with
+# lldap/pocket-id beyond sharing a repo and an option prefix. Folding it back in -- as
+# `nixiam.posix` rather than a bare `nixposix.*` -- is nixiam's whole reason to exist under that
+# name instead of staying nixid: identity, access, and credentials for a host or container
+# (WHAT a workload is allowed to touch, this module's entire job) belong in the same repo as WHO a
+# human is (lldap) and how they PROVE it (pocket-id) -- three answers to "who/what is this and what
+# can it do", not one repo per upstream project that happens to touch identity. See this repo's
+# README, "Why posix folded back in", for the full argument, and "Where the POSIX registry was"
+# for the exact option-path change (`nixposix.<x>` -> `nixiam.posix.<x>`) every consumer that read
+# it from the standalone nixposix repo needs to make.
+#
+# The purity check earns its keep here for a reason that has not changed across either home: this
+# module is exported as `nixosModules`, `systemManagerModules`, AND `darwinModules` from the exact
+# same file (see flake.nix), and a `pkgs` argument or a `systemd.services` write is exactly the
+# kind of thing that evaluates fine on NixOS and then fails outright, or silently does nothing, the
+# moment the same file is composed under system-manager or nix-darwin instead -- see nixmachines's
+# own `modules/machines.nix` header for the sibling repo this "one file, every backend" shape and
+# the purity discipline behind it were both copied from.
 #
 # Two neither-here-nor-there notes on what a "pure data" identity registry
 # deliberately does NOT need to provide, because both of this module's real
@@ -66,12 +80,12 @@
 #     entirely public-shape numbers and booleans; if a future identity
 #     genuinely needs a secret (an app that authenticates as itself
 #     somewhere), that belongs in whatever module actually runs that app,
-#     the same way `nixid.lldap`'s `jwtSecretFile` lives on the lldap
-#     module rather than here.
+#     the same way this repo's own lldap module keeps its `jwtSecretFile`
+#     on itself rather than here.
 #
 # ── `domain`, and the one failure it exists to prevent ──────────────────
 #
-# `domain` is the identity domain shared by everything in the fleet that
+# `domain` is the identity domain every host shares for anything that
 # maps NAMES across a trust boundary rather than trusting numbers directly.
 # Its first, and so far only, real consumer is NFSv4 idmapd's own
 # `Domain=` setting (wired up by whatever module actually runs the NFS
@@ -110,7 +124,7 @@
 with lib;
 
 let
-  cfg = config.nixid.posix;
+  cfg = config.nixiam.posix;
 
   # `null` gid resolves to the identity's own uid -- a User Private Group,
   # the common case and the only one that needs no explicit thought. See
@@ -235,14 +249,14 @@ let
         type = types.bool;
         default = true;
         description = ''
-          Whether an ownership-reconciling automation elsewhere in the
-          fleet (the sibling module that actually walks dataset paths and
+          Whether an ownership-reconciling automation elsewhere
+          (the sibling module that actually walks dataset paths and
           calls `chown`/`chmod` -- see this module's header for why that
           logic does not and must not live here) is allowed to bring this
           identity's on-disk data into line with its declared uid/gid.
 
           `false` means: this identity is still declared here, so
-          everything else in the fleet can still reference its uid/gid
+          everything else can still reference its uid/gid
           and every assertion in this module still checks it for
           collisions -- but no automation may act on it, because something
           ELSE already owns that data's ownership lifecycle. Concretely,
@@ -251,7 +265,7 @@ let
           part of its own startup sequence (a reconciler racing it would
           be fighting a well-behaved process, not fixing a broken one),
           and a data path that is genuinely somebody else's -- a separate,
-          already-running system that happens to share this fleet's
+          already-running system that happens to share this registry's
           numbering scheme but keeps its own automation in charge of
           applying it. Get this backwards (leave it `true` for a path a
           reconciler must not touch) and the very next reconcile pass
@@ -311,9 +325,9 @@ let
   gidCollisions = duplicatesOf resolvedGid;
 in
 {
-  options.nixid.posix = {
+  options.nixiam.posix = {
     enable = mkEnableOption ''
-      the fleet-wide POSIX identity registry -- pure data, no service, see
+      the cross-host POSIX identity registry -- pure data, no service, see
       this module's own header for why that boundary is load-bearing
     '';
 
@@ -323,7 +337,7 @@ in
       example = "example.org";
       description = ''
         The identity domain shared by every name-based (as opposed to
-        plain-numeric) trust boundary in the fleet. See this module's
+        plain-numeric) trust boundary across the hosts. See this module's
         header for the full NFSv4-idmapd failure this value exists to
         prevent by existing exactly once. Required (non-empty) whenever
         `enable` is true -- asserted below -- precisely because a silently
@@ -337,12 +351,12 @@ in
       default = { };
       description = ''
         The registry itself: one entry per app/service identity that
-        needs a stable uid across the fleet, consumed by anything that
+        needs a stable uid across every host, consumed by anything that
         needs to own filesystem paths as that uid (a dataset-shape module
         elsewhere) and by this module's own generated
         `podSecurity.<name>` (below) for anything that runs it as a
         Kubernetes pod. Declare an identity exactly once, here, and have
-        every consumer reference `config.nixid.posix.identities.<name>`
+        every consumer reference `config.nixiam.posix.identities.<name>`
         (or the generated `podSecurity.<name>`) instead of repeating the
         literal uid -- that repetition, not this registry, is what lets a
         uid and the securityContext claiming to match it drift apart.
@@ -354,7 +368,7 @@ in
       default = { };
       example = { shared-readers = 3100; };
       description = ''
-        Fleet-wide GROUP number convergence, independent of the per-app
+        Cross-host GROUP number convergence, independent of the per-app
         `identities` above -- a plain name-to-gid table for groups that
         exist to be shared BETWEEN identities or hosts (a group several
         otherwise-unrelated services are members of so they can read a
@@ -372,13 +386,13 @@ in
         on one and denying it on the other, or worse, granting the WRONG
         access because gid 3100 happens to mean something else entirely
         on the machine that drifted. This has been observed across a
-        real, small multi-machine fleet: a group left to auto-allocate
+        real, small multi-machine deployment: a group left to auto-allocate
         independently on each host ended up numbered differently on each
         one, and reconverging it required an explicit rename pass on
         every machine that had drifted, after the mismatch was already
         causing wrong access. Declaring the number once, here, and having
         every host's own group definition reference
-        `config.nixid.posix.groups.<name>` instead of a literal, is what
+        `config.nixiam.posix.groups.<name>` instead of a literal, is what
         makes that drift structurally impossible instead of something to
         remember to check.
       '';
@@ -418,7 +432,7 @@ in
         declaration that determines the uid its data is actually chowned
         to elsewhere, so the two literally cannot say two different
         numbers. Consume it as
-        `config.nixid.posix.podSecurity.<name>.pod` /
+        `config.nixiam.posix.podSecurity.<name>.pod` /
         `.container` / `.env` from whatever module renders the actual
         Kubernetes manifest.
       '';
@@ -430,11 +444,11 @@ in
       {
         assertion = cfg.domain != "";
         message = ''
-          nixid.posix.enable is true but nixid.posix.domain is unset.
+          nixiam.posix.enable is true but nixiam.posix.domain is unset.
           See this module's header for the concrete NFSv4-idmapd failure
           (multi-second `llistxattr`/`statx` calls, on real hardware) an
           empty or mismatched domain silently causes -- set it to the
-          same value every idmapd-touching host in this fleet uses.
+          same value every idmapd-touching host uses.
         '';
       }
     ]
@@ -442,7 +456,7 @@ in
       (names: {
         assertion = false;
         message = ''
-          nixid.posix.identities: uid ${toString cfg.identities.${elemAt names 0}.uid}
+          nixiam.posix.identities: uid ${toString cfg.identities.${elemAt names 0}.uid}
           is claimed by more than one identity: ${concatStringsSep ", " names}.
           Two identities sharing a uid is invisible at declaration time and
           stays invisible at runtime too -- both start, both write files,
@@ -456,7 +470,7 @@ in
       (names: {
         assertion = false;
         message = ''
-          nixid.posix.identities: gid ${toString (resolvedGid cfg.identities.${elemAt names 0})}
+          nixiam.posix.identities: gid ${toString (resolvedGid cfg.identities.${elemAt names 0})}
           is claimed by more than one identity after UPG resolution
           (an unset `gid` resolves to that identity's own `uid`): ${concatStringsSep ", " names}.
           Same failure as the uid collision above, one level removed: any
