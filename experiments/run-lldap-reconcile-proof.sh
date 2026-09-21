@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # experiments/run-lldap-reconcile-proof.sh
 #
 # Runs the REAL, unmodified nixiam-lldap-reconcile script this repo ships (built from

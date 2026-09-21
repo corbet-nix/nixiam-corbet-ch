@@ -82,7 +82,7 @@ self-hosted git forge and a Kubernetes dashboard are two more, equally
 valid, equally unrelated to mail. Bundling `lldap`/`pocket-id` inside a
 mail-transport repo would have made every non-mail consumer depend on a
 package whose name and scope had nothing to do with what they actually
-needed. See [nixmail](https://github.com/julian-corbet/nixmail-corbet-ch)'s
+needed. See [nixmail](https://github.com/corbet-nix/nixmail-corbet-ch)'s
 own README for the mirror image of this decision: it deliberately ships no
 directory server or SSO provider and says so, pointing here instead.
 
@@ -92,7 +92,7 @@ to find in the directory) — that's `nixmail`'s `stalwart.nix` `ldap.*`
 options, or whatever else you point at this directory. Nor does it walk a
 dataset tree and call `chown` — `posix.nix` answers only "who" (a uid/gid
 and the securityContext it implies); a sibling repo,
-[nixstorage](https://github.com/julian-corbet/nixstorage-corbet-ch),
+[nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch),
 answers "where, and what shape" and is the one thing allowed to consume
 this registry, never the other way around.
 
@@ -170,7 +170,7 @@ claim to know who they are: a POSIX uid/gid, an lldap directory entry, a
 network ACL group, and a local Unix account. None of the four asserts that
 it agrees with any of the others — exactly the duplication this repo
 already removed once for a disk
-([nixstorage](https://github.com/julian-corbet/nixstorage-corbet-ch)'s
+([nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch)'s
 `disks`) and once for an app/container identity (`posix.identities` above).
 `users.nix` is the same fix applied to a HUMAN, with one line drawn
 deliberately, because the failure mode on the wrong side of it is worse
@@ -215,7 +215,7 @@ non-zero exit, every single reconcile tick until the drift is resolved one
 way or the other by a human.
 
 This mirrors a decision this same nix* family already made for the
-identical reason: [nixiac](https://github.com/julian-corbet/nixiac-corbet-ch)
+identical reason: [nixiac](https://github.com/corbet-nix/nixiac-corbet-ch)
 inverts Crossplane's own default management policy from
 "observe, create, update, delete" to "observe only, orphan on removal",
 specifically because a destructive default must be asked for in writing
@@ -709,26 +709,26 @@ nix eval .#nixosModules --apply "m: builtins.attrNames m"
 ## Related projects
 
 Pairs most directly with
-[nixmail](https://github.com/julian-corbet/nixmail-corbet-ch) (a mail
+[nixmail](https://github.com/corbet-nix/nixmail-corbet-ch) (a mail
 server's LDAP directory *client* config lives there, pointed at the
 directory this repo runs) and follows the same design conventions as
-[nixnet](https://github.com/julian-corbet/nixnet-corbet-ch) (module
+[nixnet](https://github.com/corbet-nix/nixnet-corbet-ch) (module
 naming, secrets-as-`*File`-options, no hardcoded domain/hostname/IP
 anywhere in this repo).
 
-[nixstorage](https://github.com/julian-corbet/nixstorage-corbet-ch),
-[nixmail](https://github.com/julian-corbet/nixmail-corbet-ch), and
-[nixarch](https://github.com/julian-corbet/nixarch-corbet-ch) all read
+[nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch),
+[nixmail](https://github.com/corbet-nix/nixmail-corbet-ch), and
+[nixarch](https://github.com/corbet-nix/nixarch-corbet-ch) all read
 `nixiam.posix.*` (see ["Why posix folded back in"](#why-posix-folded-back-in)
 above for the exact paths) — never the reverse; this repo must never learn
 a dataset path, a mail user, or a device name.
 `posix.nix`'s own `flake.nix` shape (the same file exported as
 `nixosModules`/`systemManagerModules`/`darwinModules`) and testing discipline
 (`posix-purity`-style mechanical enforcement, backend-parity checks) follow
-the same pattern [nixhost](https://github.com/julian-corbet/nixhost-corbet-ch),
+the same pattern [nixhost](https://github.com/corbet-nix/nixhost-corbet-ch),
 the sibling pure-data namespace root, uses for the identical three-backend
 shape.
 
-## License
+## Licence
 
-MIT.
+Outbound licence is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`.

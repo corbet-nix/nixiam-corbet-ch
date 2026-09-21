@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # The smallest configuration that composes nixiam.users + nixiam.posix together -- the worked
 # cross-reference `modules/users.nix`'s own header describes: a human resolving `posixIdentity`
 # by name into an entry `nixiam.posix.identities` already declares, never restating the uid.

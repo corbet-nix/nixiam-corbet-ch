@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Declarative package intent for nixiam consumers.
 #
 # Nixiam is currently a small IAM repo, but it still needs the same baseline tools

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 {
   description = "IAM infrastructure: an LDAP directory (lldap) and the pocket-id OIDC/SSO provider in front of it -- identity in the everyday sense, a human's login and the directory that remembers it -- plus the cross-host POSIX uid/gid registry (posix.nix) and the Kubernetes securityContext each entry implies -- identity in the completely different sense of what a host or container is allowed to touch. Successor to nixid, with the standalone nixposix registry folded back in as nixiam.posix.*: ACL, POSIX, and gid convergence all belong in the repo that already answers who a human is and how they prove it -- IAM, not merely \"id\". See README's \"Why posix folded back in\" for the full argument.";
 

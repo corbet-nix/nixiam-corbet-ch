@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/pocket-id.nix
 #
 # The OIDC/SSO identity provider in front of this repo's LDAP directory --

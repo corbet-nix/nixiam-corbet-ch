@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/posix-applied.nix — the registry is a CONTRACT, not a suggestion.
 #
 # `posix.nix` is deliberately pure data: it declares uid/gid numbers and never creates a

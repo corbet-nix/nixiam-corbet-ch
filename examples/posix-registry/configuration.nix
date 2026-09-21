@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # The smallest configuration that imports nixiam.posix ALONE -- no lldap, no pocket-id, nothing
 # that runs at all. This is the concrete proof of the claim modules/posix.nix's own header makes
 # and checks/default.nix's `posix-purity` group enforces: a host can depend on this repo for

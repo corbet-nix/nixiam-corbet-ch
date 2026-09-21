@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # experiments/lldap-reconcile-harness.nix -- builds the REAL, Nix-generated
 # nixiam-lldap-reconcile script (modules/lldap-reconcile.nix, unmodified) against a test
 # nixiam.users declaration, pointed at whatever apiUrl/credentialFile the caller supplies.

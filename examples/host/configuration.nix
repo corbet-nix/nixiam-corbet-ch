@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # The smallest NixOS configuration that composes nixiam's lldap + pocket-id modules, used by the
 # `modules-evaluate` check.
 #

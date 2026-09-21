@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/lldap-reconcile.nix — converge a running lldap directory's users and group
 # memberships to `nixiam.users`, declaratively, on a hub timer.
 #

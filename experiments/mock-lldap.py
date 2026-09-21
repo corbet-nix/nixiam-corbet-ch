@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """mock-lldap.py -- a throwaway stand-in for lldap's own HTTP API, used ONLY to exercise the
 real, Nix-generated modules/lldap-reconcile.nix script offline, without ever touching a live
 lldap. See experiments/README.md (this same repo) for why this exists at all and what it proved.

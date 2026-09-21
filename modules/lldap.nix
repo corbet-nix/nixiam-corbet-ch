@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/lldap.nix
 #
 # The LDAP identity directory this repo's other module (pocket-id.nix) and

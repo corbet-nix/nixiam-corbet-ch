@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # modules/vaultwarden.nix
 #
 # A self-hosted, Bitwarden-compatible password vault (vaultwarden), with this
