@@ -102,6 +102,17 @@
 # `credentialFile` permissions would even allow a narrower, non-root reader is not proven by this
 # repository's tests — see `experiments/README.md` for this flagged as open rather than quietly
 # decided either way.
+#
+# Split map (one concept per file; this file stays the entrypoint so
+# `nixosModules."lldap-reconcile"` keeps pointing at the same path):
+#
+#   modules/lldap-reconcile/credential.nix -- `apiUrl`/`adminUsername`/`credentialFile`
+#   modules/lldap-reconcile/schedule.nix   -- `dependsOnUnits`/`onBootSec`/`interval`
+#
+# The model rendering, the reconcile script, the store-path assertion, and
+# the units themselves stay here, next to the only config block, so the
+# mechanism reads in one place.
+#
 {
   config,
   lib,
@@ -334,6 +345,11 @@ let
   storeDir = builtins.storeDir;
 in
 {
+  imports = [
+    ./lldap-reconcile/credential.nix
+    ./lldap-reconcile/schedule.nix
+  ];
+
   options.nixiam.lldapReconcile = {
     enable = mkEnableOption ''
       the lldap directory reconciler: a systemd oneshot (+ timer) that
@@ -341,97 +357,6 @@ in
       nixiam.users -- see modules/lldap-reconcile.nix's own header for
       exactly what it creates and what it structurally refuses to delete
     '';
-
-    apiUrl = mkOption {
-      type = types.str;
-      default = "http://127.0.0.1:17170";
-      example = "http://127.0.0.1:17170";
-      description = ''
-        Base URL of lldap's own HTTP API -- matches `nixiam.lldap.httpHost`/
-        `httpPort`'s own defaults in this repo when this reconciler runs
-        co-located with the lldap it manages (the common case). GraphQL
-        lives at `<apiUrl>/api/graphql`; the login endpoint at
-        `<apiUrl>/auth/simple/login` -- both confirmed against lldap's own
-        `scripts/bootstrap.sh`, see this module's header. A wrong value here
-        fails loudly and immediately (every run logs `SKIP: POST
-        .../auth/simple/login failed`) rather than silently reconciling
-        nothing -- there is no default that could be silently wrong instead,
-        since a bad URL simply never connects.
-      '';
-    };
-
-    adminUsername = mkOption {
-      type = types.str;
-      default = "admin";
-      description = ''
-        lldap account name whose password `credentialFile` holds -- must be
-        one lldap authorizes to call `createUser`/`createGroup`/
-        `addUserToGroup`/`deleteUser`. lldap's own admin account always can.
-        Whether a narrower built-in group (`lldap_password_manager`) also
-        suffices for every mutation this module calls was NOT independently
-        verified here -- only that lldap ships that group by name, from it
-        being excluded as "not redundant" in lldap's own `scripts/
-        bootstrap.sh`; see this module's header. Use the admin account
-        unless you have confirmed a narrower one covers every mutation
-        above against a real lldap instance.
-      '';
-    };
-
-    credentialFile = mkOption {
-      type = types.path;
-      description = ''
-        Path to a file containing `adminUsername`'s plaintext password, read
-        fresh at the start of every reconcile run. NEVER a path inside the
-        Nix store -- asserted below, because the store is world-readable on
-        every machine that has ever built this configuration, and this
-        credential can create and read every directory entry lldap holds.
-        No default: provisioning a real secret here is entirely your
-        responsibility, the same posture `nixiam.lldap`'s own
-        `jwtSecretFile`/`adminPasswordFile` in this repo already hold to.
-
-        Why this is re-read every run instead of a cached token being
-        provisioned once: lldap's login endpoint mints a short-lived JWT,
-        not a long-lived API key, so there is nothing stable to cache in
-        the first place except the same password -- caching a token would
-        just be a second plaintext secret with an expiry nobody is
-        watching, not a safer version of the same thing.
-      '';
-    };
-
-    dependsOnUnits = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      description = ''
-        Extra systemd units this reconciler depends on -- typically
-        whatever unit provisions `credentialFile` (a sops-nix/agenix
-        activation, a secrets-fetch service), and `lldap.service` itself
-        when this reconciler runs co-located with it. Wired into both
-        `after` and `requires` below, same reasoning as `nixiam.lldap`'s
-        own `dependsOnUnits` in this repo: `after` alone only delays this
-        unit relative to that one, it does not verify the dependency
-        actually reached an active state first. Left empty by default
-        because this reconciler CAN run against a remote lldap on a
-        different host, where there is no local unit to depend on at all.
-      '';
-    };
-
-    onBootSec = mkOption {
-      type = types.str;
-      default = "5min";
-      description = "Delay after boot before the first reconcile.";
-    };
-
-    interval = mkOption {
-      type = types.str;
-      default = "30min";
-      description = ''
-        `OnUnitActiveSec` between reconciles. Declared humans change far
-        less often than the netbird peer list this timer shape was copied
-        from (see this module's header), so 30 minutes trades promptness
-        for not hammering lldap's own admin API on a cadence nothing here
-        needs.
-      '';
-    };
   };
 
   config = mkIf cfg.enable {

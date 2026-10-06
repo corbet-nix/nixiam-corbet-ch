@@ -1,4 +1,4 @@
-# nixiam
+# nixiam — IAM infrastructure: LDAP, SSO, and the cross-host POSIX registry
 
 IAM infrastructure for a self-hosted deployment, packaged as five NixOS
 modules under one flake:
@@ -265,8 +265,10 @@ cost the original split was reasoned against is smaller than the cost of
 scattering one coherent question — identity and access — across
 repositories that each only answer one slice of it.
 
-What did NOT change: `posix.nix` is exactly the file it was as `nixposix`
-(down to its own option descriptions), it still exports to
+What did NOT change: `posix.nix` is exactly the options it was as `nixposix`
+(down to its own option descriptions — now split across `modules/posix.nix` plus
+`modules/posix/{identities,groups,podsecurity}.nix` with no option renamed, added, or
+removed), it still exports to
 `nixosModules`, `systemManagerModules`, **and** `darwinModules` from the
 same file (a uid/gid table has no reason not to), and it still ports to
 every backend `lldap.nix`/`pocket-id.nix` cannot (see "What this
@@ -391,8 +393,8 @@ for even the smallest host to import:
   around.
 
 This is no longer just an argument in prose. `checks/default.nix`'s
-`posix-purity` group fails `nix flake check` if `posix.nix`'s own function
-ever binds a `pkgs` argument, or if composing `nixosModules.posix` alone
+`posix-purity` group fails `nix flake check` if `posix.nix`'s (or any
+`modules/posix/*.nix` file's) function ever binds a `pkgs` argument, or if composing `nixosModules.posix` alone
 (see `examples/posix-registry`) ever changes `systemd.services` or
 `environment.systemPackages` relative to the identical system with the
 module absent entirely — with meta-tests proving the comparison itself
@@ -534,6 +536,37 @@ strength of the same reasoning but is **not yet backed by a check** — no
 `lldap.nix`/`pocket-id.nix` have NO such parity claim — see "What this
 deliberately does not do" above.
 
+### Outputs by backend (from `flake.nix`)
+
+| Module | `nixosModules` | `systemManagerModules` | `darwinModules` | Notes |
+|---|---|---|---|---|
+| `lldap` | ✓ | — | — | service (systemd unit); NixOS-only |
+| `pocket-id` | ✓ | — | — | service (systemd unit); NixOS-only |
+| `vaultwarden` | ✓ | — | — | service (systemd unit); NixOS-only |
+| `posix` (+ `default` alias on non-NixOS) | ✓ | ✓ | ✓ | pure data — the only module exported everywhere |
+| `posix-applied` | ✓ | — | — | NixOS-only guard: compares the registry against `config.users.users` |
+| `users` | ✓ | — | — | pure data, but NixOS-only export: its only consumer (`lldap-reconcile`) is NixOS-only |
+| `lldap-reconcile` | ✓ | — | — | systemd timer mechanism; NixOS-only |
+| `packages` | ✓ (`packages.nixos.nix`) | ✓ (`packages.arch.nix`) | — | one baseline entry, mapped per backend (`bitwarden` → `bitwarden-desktop` on NixOS) |
+
+`checks` and `formatter` are additionally exposed per supported system (`x86_64-linux`,
+`aarch64-linux`).
+
+## Status
+
+**Status: alpha.** All modules are extracted, wired into `flake.nix`, and checked in CI —
+see [Verifying](#verifying) below. The lldap and pocket-id modules have also been exercised
+by an external consumer (evaluation evidence only — no automated login round trip exists).
+
+Roadmap — each item is already named as a non-goal under
+["What this deliberately does not do"](#what-this-deliberately-does-not-do) above:
+
+- A real `nixosTest` starting lldap / pocket-id and performing an OIDC round trip.
+- `darwinModules.posix` proven against a real nix-darwin evaluation (offered as-is on the
+  same purity reasoning as `systemManagerModules.posix`; no nix-darwin input in CI).
+- The `groups`/`reconcile` half exercised against a real reconciler (`checks/` proves the
+  registry's shape; not reconciler behavior).
+
 ## Options reference
 
 `nixiam.lldap.*` (`modules/lldap.nix`):
@@ -577,7 +610,8 @@ deliberately does not do" above.
   for why this is a different failure than `lldap.nix`'s own `uid` note,
   even though the fix (pin a number) looks the same.
 
-`nixiam.posix.*` (`modules/posix.nix`):
+`nixiam.posix.*` (`modules/posix.nix` entrypoint plus `modules/posix/identities.nix`,
+`modules/posix/groups.nix`, `modules/posix/podsecurity.nix`):
 
 - `enable`.
 - `domain` — the identity domain shared by every NFSv4-idmapd-touching
@@ -650,7 +684,11 @@ nixiam/
     lldap.nix
     pocket-id.nix
     vaultwarden.nix                    # password vault; optional pocket-id SSO front door
-    posix.nix
+    posix.nix                          # entrypoint: enable/domain + cross-table assertions; imports posix/*.nix
+    posix/
+      identities.nix                   # identities + identityRange
+      groups.nix                       # groups + deviceGroups + deviceGroupRange + allGroups
+      podsecurity.nix                  # podSecurity (generated securityContext)
     users.nix                          # the human identity registry -- pure data
     lldap-reconcile.nix                # the mechanism: reads users.nix, converges a running lldap
   checks/
