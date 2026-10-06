@@ -77,7 +77,12 @@
 # is the right shape for this repo specifically, and modules/posix.nix's own header for the
 # registry itself.
 
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 with lib;
 
@@ -98,8 +103,7 @@ let
   # point, so the two option sets share one location instead of agreeing by
   # convention. Not done here because no such consumer exists in this repo
   # yet.
-  domainToBaseDn = domain:
-    concatMapStringsSep "," (p: "dc=${p}") (splitString "." domain);
+  domainToBaseDn = domain: concatMapStringsSep "," (p: "dc=${p}") (splitString "." domain);
 
   # Best-effort, boot-time-only check for `exposeOnInterfaces` -- see that
   # option's description for the failure this is trying to catch. Interface names are plain strings to the Nix
@@ -210,7 +214,8 @@ in
             nixiam.lldap.domain is not set. Either set `domain`
             (e.g. "example.com"), or set `adminEmail` explicitly.
           ''
-        else "admin@${cfg.domain}";
+        else
+          "admin@${cfg.domain}";
       description = "`ldap_user_email`: the email address recorded against the admin account above.";
     };
 
@@ -504,7 +509,8 @@ in
     users.users.lldap = {
       isSystemUser = true;
       group = "lldap";
-    } // optionalAttrs (cfg.uid != null) { uid = cfg.uid; };
+    }
+    // optionalAttrs (cfg.uid != null) { uid = cfg.uid; };
 
     users.groups.lldap = optionalAttrs (cfg.gid != null) { gid = cfg.gid; };
 
@@ -546,7 +552,8 @@ in
         # `keySeedEnvFile`'s own description for why this is the one
         # secret wired this way instead of via `environment` above.
         EnvironmentFile = cfg.keySeedEnvFile;
-      } // optionalAttrs cfg.stateDirIsBindMount {
+      }
+      // optionalAttrs cfg.stateDirIsBindMount {
         StateDirectory = mkForce "";
         ReadWritePaths = [ cfg.stateDir ];
       };

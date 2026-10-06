@@ -102,7 +102,12 @@
 # `credentialFile` permissions would even allow a narrower, non-root reader is not proven by this
 # repository's tests — see `experiments/README.md` for this flagged as open rather than quietly
 # decided either way.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 with lib;
 
@@ -126,9 +131,7 @@ let
   # Nix-shaped logic of its own. Same split this whole nix* family uses throughout
   # (nixnet's config.json, nixshare's watchdog.json, nixstorage's own reconcile.json).
   renderedModel = {
-    ensure = mapAttrs
-      (_: u: { inherit (u) displayName email groups; })
-      ensureUsers;
+    ensure = mapAttrs (_: u: { inherit (u) displayName email groups; }) ensureUsers;
     pruneAcknowledged = pruneAcknowledged;
 
     # Groups the directory must have EVEN IF NOBODY IS IN THEM. Unioned with the

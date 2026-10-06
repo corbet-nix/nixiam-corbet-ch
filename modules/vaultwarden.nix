@@ -26,7 +26,12 @@
 # in vaultwarden's own database -- this module never reads or writes any of
 # it, and restores/migrations of that data are an operational concern for
 # whoever runs the instance, not something Nix should assert into existence.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 with lib;
 
@@ -70,7 +75,11 @@ in
     };
 
     dbBackend = mkOption {
-      type = types.enum [ "sqlite" "mysql" "postgresql" ];
+      type = types.enum [
+        "sqlite"
+        "mysql"
+        "postgresql"
+      ];
       default = "sqlite";
       description = ''
         Wired into `services.vaultwarden.dbBackend`. `"sqlite"` needs no
@@ -241,7 +250,8 @@ in
         PASSWORD_HINTS_ALLOWED = cfg.allowPasswordHints;
 
         WEB_VAULT_ENABLED = cfg.webVaultEnabled;
-      } // optionalAttrs (cfg.ipHeader != null) {
+      }
+      // optionalAttrs (cfg.ipHeader != null) {
         IP_HEADER = cfg.ipHeader;
       };
     };

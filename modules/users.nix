@@ -50,7 +50,12 @@
 # See `lldap-reconcile.nix`'s own header for the harder, load-bearing half of this split: what the
 # mechanism that reads this table is, and is not, allowed to do to a directory entry it did not
 # create.
-{ config, lib, options, ... }:
+{
+  config,
+  lib,
+  options,
+  ...
+}:
 
 with lib;
 
@@ -69,9 +74,10 @@ let
   posixIdentities = config.nixiam.posix.identities or { };
 
   availablePosixIdentities =
-    if posixIdentities == { }
-    then "(none declared)"
-    else concatStringsSep ", " (attrNames posixIdentities);
+    if posixIdentities == { } then
+      "(none declared)"
+    else
+      concatStringsSep ", " (attrNames posixIdentities);
 
   # ⚠ Deliberately DIFFERENT from nixstorage.reconciler.nix's own resolveLeafUid/resolveOwnerUid,
   # which throw regardless of whether nixiam.posix is imported (only the error TEXT changes). That
@@ -151,7 +157,10 @@ let
       # explicit acknowledgement below, but a reviewer reading a diff should be able to see which
       # of the two they are approving without cross-referencing the group list.
       kind = mkOption {
-        type = types.enum [ "person" "mailbox" ];
+        type = types.enum [
+          "person"
+          "mailbox"
+        ];
         default = "person";
         example = "mailbox";
         description = ''
@@ -250,39 +259,41 @@ let
   # absent entry, WITH nixiam.posix imported and populated, fails the build; (3) the identical
   # unresolved reference, WITHOUT nixiam.posix imported at all, builds fine -- proving this repo's
   # modules can be adopted one at a time rather than all-or-nothing.
-  danglingPosixIdentityAssertions = concatMap
-    (name:
-      let u = cfg.${name}; in
-      optional
-        (u.posixIdentity != null && posixDeclared && !(posixIdentities ? ${u.posixIdentity}))
-        {
-          assertion = false;
-          message = ''
-            nixiam.users."${name}".posixIdentity = "${u.posixIdentity}" was not found in
-            nixiam.posix.identities. This is invisible at declaration time in exactly the way a
-            typo'd name always is: nothing here restates a uid, so nothing catches a misspelling
-            except this assertion -- and lldap-reconcile.nix's own generated model never even
-            reaches the point of asking "what uid is this person" for an entry that fails here
-            first.
-            Declared identities: ${availablePosixIdentities}.
-          '';
-        })
-    (attrNames cfg);
+  danglingPosixIdentityAssertions = concatMap (
+    name:
+    let
+      u = cfg.${name};
+    in
+    optional (u.posixIdentity != null && posixDeclared && !(posixIdentities ? ${u.posixIdentity})) {
+      assertion = false;
+      message = ''
+        nixiam.users."${name}".posixIdentity = "${u.posixIdentity}" was not found in
+        nixiam.posix.identities. This is invisible at declaration time in exactly the way a
+        typo'd name always is: nothing here restates a uid, so nothing catches a misspelling
+        except this assertion -- and lldap-reconcile.nix's own generated model never even
+        reaches the point of asking "what uid is this person" for an entry that fails here
+        first.
+        Declared identities: ${availablePosixIdentities}.
+      '';
+    }
+  ) (attrNames cfg);
 
-  contradictoryRemovalAssertions = concatMap
-    (name:
-      let u = cfg.${name}; in
-      optional (u.enable && u.acknowledgeRemoval != null) {
-        assertion = false;
-        message = ''
-          nixiam.users."${name}" sets acknowledgeRemoval but enable is still true. These two
-          fields disagree about what should happen to this person's lldap account: enable = true
-          asks the reconciler to keep ensuring they exist; acknowledgeRemoval asks it to delete
-          them. Set enable = false to actually authorize the deletion acknowledgeRemoval
-          describes, or clear acknowledgeRemoval if you meant to keep this person active.
-        '';
-      })
-    (attrNames cfg);
+  contradictoryRemovalAssertions = concatMap (
+    name:
+    let
+      u = cfg.${name};
+    in
+    optional (u.enable && u.acknowledgeRemoval != null) {
+      assertion = false;
+      message = ''
+        nixiam.users."${name}" sets acknowledgeRemoval but enable is still true. These two
+        fields disagree about what should happen to this person's lldap account: enable = true
+        asks the reconciler to keep ensuring they exist; acknowledgeRemoval asks it to delete
+        them. Set enable = false to actually authorize the deletion acknowledgeRemoval
+        describes, or clear acknowledgeRemoval if you meant to keep this person active.
+      '';
+    }
+  ) (attrNames cfg);
 in
 {
   # ── Groups exist in their own right, not merely as a side effect of membership ──────────────
@@ -296,22 +307,26 @@ in
   # empty-but-live group is invisible to the declaration, and would be a deletion candidate the day
   # anyone adds a prune mode. Declaring groups independently closes that.
   options.nixiam.lldapGroups = mkOption {
-    type = types.attrsOf (types.submodule ({ name, ... }: {
-      options.purpose = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        example = "role mapping for a project-management app";
-        description = ''
-          What this group is FOR, in the operator's own words. Never branched on by this module.
+    type = types.attrsOf (
+      types.submodule (
+        { name, ... }: {
+          options.purpose = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            example = "role mapping for a project-management app";
+            description = ''
+              What this group is FOR, in the operator's own words. Never branched on by this module.
 
-          It exists because the thing that makes a group live -- which application maps a role onto
-          it -- is invisible from here: it lives in that application's own configuration, often in a
-          sealed secret. Without a note, a zero-member group looks exactly like an abandoned one, and
-          somebody eventually deletes it. This field is the one place that context can be written
-          down next to the fact.
-        '';
-      };
-    }));
+              It exists because the thing that makes a group live -- which application maps a role onto
+              it -- is invisible from here: it lives in that application's own configuration, often in a
+              sealed secret. Without a note, a zero-member group looks exactly like an abandoned one, and
+              somebody eventually deletes it. This field is the one place that context can be written
+              down next to the fact.
+            '';
+          };
+        }
+      )
+    );
     default = { };
     description = ''
       Groups that must exist in the directory, independent of whether anyone is in them.

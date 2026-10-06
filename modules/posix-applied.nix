@@ -61,46 +61,60 @@ let
   governed = lib.filter (n: identities ? ${n} && users ? ${n}) governs;
   governedGroups = lib.filter (n: groups ? ${n} && sysGroups ? ${n}) governs;
 
-  mismatchedUids = lib.filterAttrs
-    (name: ident: (users.${name}.uid or null) != ident.uid)
-    (lib.getAttrs governed identities);
+  mismatchedUids = lib.filterAttrs (name: ident: (users.${name}.uid or null) != ident.uid) (
+    lib.getAttrs governed identities
+  );
 
-  mismatchedGids = lib.filterAttrs
-    (name: group: (sysGroups.${name}.gid or null) != group.gid)
-    (lib.getAttrs governedGroups groups);
+  mismatchedGids = lib.filterAttrs (name: group: (sysGroups.${name}.gid or null) != group.gid) (
+    lib.getAttrs governedGroups groups
+  );
 
   # Declared as governed but with nothing to govern -- almost always a typo in `governs`, or a
   # module that stopped creating the account. Loud, because a silent no-op here means the guard the
   # operator believes is running is not running.
-  governedButAbsent = lib.filter
-    (n: !((identities ? ${n} && users ? ${n}) || (groups ? ${n} && sysGroups ? ${n})))
-    governs;
+  governedButAbsent = lib.filter (
+    n: !((identities ? ${n} && users ? ${n}) || (groups ? ${n} && sysGroups ? ${n}))
+  ) governs;
 
   # The discovery half: a registry name that matches a real account on this host but was never
   # declared governed. It may be the same identity (and should be declared) or a coincidence of
   # naming (and should be ignored) -- this module cannot tell, which is the whole reason it does
   # not guess. A warning, never an assertion.
-  undeclaredCandidates = lib.filter
-    (n: !(lib.elem n governs) && ((identities ? ${n} && users ? ${n}) || (groups ? ${n} && sysGroups ? ${n})))
-    (lib.unique (lib.attrNames identities ++ lib.attrNames groups));
+  undeclaredCandidates = lib.filter (
+    n:
+    !(lib.elem n governs)
+    && ((identities ? ${n} && users ? ${n}) || (groups ? ${n} && sysGroups ? ${n}))
+  ) (lib.unique (lib.attrNames identities ++ lib.attrNames groups));
 
-  describeUid = name: ident:
-    let applied = users.${name}.uid or null;
-    in "  ${name}: registry says ${toString ident.uid}, this host applies "
-      + (if applied == null
-    then "null (so NixOS auto-allocates a host-local number, which is the whole failure)"
-    else toString applied);
+  describeUid =
+    name: ident:
+    let
+      applied = users.${name}.uid or null;
+    in
+    "  ${name}: registry says ${toString ident.uid}, this host applies "
+    + (
+      if applied == null then
+        "null (so NixOS auto-allocates a host-local number, which is the whole failure)"
+      else
+        toString applied
+    );
 
-  describeGid = name: group:
-    let applied = sysGroups.${name}.gid or null;
-    in "  ${name}: registry says ${toString group.gid}, this host applies "
-      + (if applied == null then "null (auto-allocated, host-local)" else toString applied);
+  describeGid =
+    name: group:
+    let
+      applied = sysGroups.${name}.gid or null;
+    in
+    "  ${name}: registry says ${toString group.gid}, this host applies "
+    + (if applied == null then "null (auto-allocated, host-local)" else toString applied);
 in
 {
   options.nixiam.posix.governs = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     default = [ ];
-    example = [ "stalwart-mail" "lldap" ];
+    example = [
+      "stalwart-mail"
+      "lldap"
+    ];
     description = ''
       The registry names whose accounts THIS host actually applies -- and therefore the only ones
       whose numbers are checked against `users.users`/`users.groups` here.
@@ -118,36 +132,33 @@ in
     '';
   };
 
-  config.warnings =
-    lib.optional (undeclaredCandidates != [ ]) ''
-      nixiam.posix: ${toString (builtins.length undeclaredCandidates)} registry name(s) match an
-      account on this host but are not listed in `nixiam.posix.governs`, so their numbers are NOT
-      checked: ${lib.concatStringsSep ", " undeclaredCandidates}
+  config.warnings = lib.optional (undeclaredCandidates != [ ]) ''
+    nixiam.posix: ${toString (builtins.length undeclaredCandidates)} registry name(s) match an
+    account on this host but are not listed in `nixiam.posix.governs`, so their numbers are NOT
+    checked: ${lib.concatStringsSep ", " undeclaredCandidates}
 
-      If these are the same identity, add them to `governs` and the uid/gid contract starts being
-      enforced. If they are an unrelated service that merely shares a name (nixpkgs creates
-      `postgres`, `grafana` and others with their own fixed numbers), ignore this -- or rename one
-      side so the coincidence stops being confusing.
-    '';
+    If these are the same identity, add them to `governs` and the uid/gid contract starts being
+    enforced. If they are an unrelated service that merely shares a name (nixpkgs creates
+    `postgres`, `grafana` and others with their own fixed numbers), ignore this -- or rename one
+    side so the coincidence stops being confusing.
+  '';
 
   config.assertions =
-    lib.optional (governedButAbsent != [ ])
-      {
-        assertion = false;
-        message = ''
-          nixiam.posix.governs names ${lib.concatStringsSep ", " governedButAbsent}, but this host has
-          no registry entry AND system account pair under those names.
+    lib.optional (governedButAbsent != [ ]) {
+      assertion = false;
+      message = ''
+        nixiam.posix.governs names ${lib.concatStringsSep ", " governedButAbsent}, but this host has
+        no registry entry AND system account pair under those names.
 
-          Listing a name here asserts "the account this host creates for this name IS the registry's
-          identity". With nothing on one side of that pair there is nothing to check, and a guard that
-          silently governs nothing is the failure mode this whole module exists to prevent -- so it
-          says so instead of passing.
+        Listing a name here asserts "the account this host creates for this name IS the registry's
+        identity". With nothing on one side of that pair there is nothing to check, and a guard that
+        silently governs nothing is the failure mode this whole module exists to prevent -- so it
+        says so instead of passing.
 
-          Either the name is a typo, or the module that used to create that account no longer does.
-        '';
-      }
-    ++
-    lib.optional (mismatchedUids != { }) {
+        Either the name is a typo, or the module that used to create that account no longer does.
+      '';
+    }
+    ++ lib.optional (mismatchedUids != { }) {
       assertion = false;
       message = ''
         nixiam.posix: the uid registry and this host's actual accounts disagree.

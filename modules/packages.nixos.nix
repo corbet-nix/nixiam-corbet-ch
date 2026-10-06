@@ -3,7 +3,12 @@
 #
 # Unlike the Arch-backed system-manager plane, nixpkgs package installation is
 # part of the same evaluation and can be done directly from this module.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.nixiam.packages;
 
@@ -33,7 +38,8 @@ let
   #    Unlike the absent case, this one IS catchable: these are `throw`s, not `abort`s.
   forceable = value: (builtins.tryEval (builtins.seq value.drvPath true)).success;
 
-  resolves = pkgName:
+  resolves =
+    pkgName:
     lib.hasAttrByPath (lib.splitString "." pkgName) pkgs
     && forceable (lib.getAttrFromPath (lib.splitString "." pkgName) pkgs);
 

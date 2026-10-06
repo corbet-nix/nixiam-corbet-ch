@@ -86,4 +86,3 @@ in
     nixosPackages = lib.unique (map nixosNameFor cfg.baseline);
   };
 }
-

@@ -18,8 +18,14 @@ let
   lldapReconcileModule = flake.nixosModules."lldap-reconcile";
 
   bareStubs = {
-    fileSystems."/" = { device = "nodev"; fsType = "tmpfs"; };
-    boot.loader.grub = { enable = true; devices = [ "nodev" ]; };
+    fileSystems."/" = {
+      device = "nodev";
+      fsType = "tmpfs";
+    };
+    boot.loader.grub = {
+      enable = true;
+      devices = [ "nodev" ];
+    };
     networking.hostName = "example-node";
     system.stateVersion = "25.05";
   };
@@ -57,10 +63,16 @@ let
     };
   };
 
-  cfg = (import (nixpkgs + "/nixos/lib/eval-config.nix") {
-    inherit system;
-    modules = [ usersModule lldapReconcileModule bareStubs testUsers ];
-  }).config;
+  cfg =
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        usersModule
+        lldapReconcileModule
+        bareStubs
+        testUsers
+      ];
+    }).config;
 
   execStart = cfg.systemd.services.nixiam-lldap-reconcile.serviceConfig.ExecStart;
 in

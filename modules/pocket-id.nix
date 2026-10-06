@@ -46,7 +46,12 @@
 # is the right shape for this repo specifically, and modules/posix.nix's own header for the
 # registry itself.
 
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   cfg = config.nixiam.pocketId;

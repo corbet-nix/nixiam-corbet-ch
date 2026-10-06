@@ -210,7 +210,10 @@ let
       };
 
       variant = mkOption {
-        type = types.enum [ "native" "puid" ];
+        type = types.enum [
+          "native"
+          "puid"
+        ];
         default = "native";
         description = ''
           How this identity actually reaches its running uid, which is
@@ -330,33 +333,43 @@ let
     };
   };
 
-  mkPodSecurityFor = ident:
-    if ident.variant == "puid" then {
-      # No `runAsUser`/`runAsGroup`, and no `capabilities.drop` -- see
-      # `variant`'s own description for why forcing either would break the
-      # root-phase chown-then-drop sequence this variant exists to allow.
-      pod = { fsGroup = resolvedGid ident; };
-      container = { allowPrivilegeEscalation = false; };
-      env = {
-        PUID = toString ident.uid;
-        PGID = toString (resolvedGid ident);
-      };
-    } else {
-      pod = {
-        runAsNonRoot = true;
-        runAsUser = ident.uid;
-        runAsGroup = resolvedGid ident;
-        fsGroup = resolvedGid ident;
-        seccompProfile.type = "RuntimeDefault";
-      };
-      container = {
-        allowPrivilegeEscalation = false;
-        readOnlyRootFilesystem = ident.roRootfs;
-        capabilities = { drop = [ "ALL" ]; }
+  mkPodSecurityFor =
+    ident:
+    if ident.variant == "puid" then
+      {
+        # No `runAsUser`/`runAsGroup`, and no `capabilities.drop` -- see
+        # `variant`'s own description for why forcing either would break the
+        # root-phase chown-then-drop sequence this variant exists to allow.
+        pod = {
+          fsGroup = resolvedGid ident;
+        };
+        container = {
+          allowPrivilegeEscalation = false;
+        };
+        env = {
+          PUID = toString ident.uid;
+          PGID = toString (resolvedGid ident);
+        };
+      }
+    else
+      {
+        pod = {
+          runAsNonRoot = true;
+          runAsUser = ident.uid;
+          runAsGroup = resolvedGid ident;
+          fsGroup = resolvedGid ident;
+          seccompProfile.type = "RuntimeDefault";
+        };
+        container = {
+          allowPrivilegeEscalation = false;
+          readOnlyRootFilesystem = ident.roRootfs;
+          capabilities = {
+            drop = [ "ALL" ];
+          }
           // optionalAttrs ident.netBind { add = [ "NET_BIND_SERVICE" ]; };
+        };
+        env = { };
       };
-      env = { };
-    };
 
   # Group identity NAMES by a derived key (their uid, or their resolved
   # gid) and keep only the keys more than one name mapped to -- the shape
@@ -365,14 +378,16 @@ let
   # keys purely so two different-typed values can never accidentally
   # collide as Nix attrset keys; the numbers themselves are always real
   # ints going into every message below.
-  duplicatesOf = keyFn:
+  duplicatesOf =
+    keyFn:
     let
-      grouped = foldl'
-        (acc: name:
-          let k = toString (keyFn cfg.identities.${name});
-          in acc // { ${k} = (acc.${k} or [ ]) ++ [ name ]; })
-        { }
-        (attrNames cfg.identities);
+      grouped = foldl' (
+        acc: name:
+        let
+          k = toString (keyFn cfg.identities.${name});
+        in
+        acc // { ${k} = (acc.${k} or [ ]) ++ [ name ]; }
+      ) { } (attrNames cfg.identities);
     in
     filter (names: length names > 1) (attrValues grouped);
 
@@ -385,16 +400,28 @@ let
   # ones that cross a table boundary, where no single declaration looks wrong -- entirely unguarded,
   # and splitting `groups` in two made that gap wider rather than narrower.
   gidClaims =
-    (mapAttrsToList (n: i: { gid = resolvedGid i; who = "identities.${n}"; }) cfg.identities)
-    ++ (mapAttrsToList (n: g: { gid = g.gid; who = "groups.${n}"; }) cfg.groups)
-    ++ (mapAttrsToList (n: g: { gid = g; who = "deviceGroups.${n}"; }) cfg.deviceGroups);
+    (mapAttrsToList (n: i: {
+      gid = resolvedGid i;
+      who = "identities.${n}";
+    }) cfg.identities)
+    ++ (mapAttrsToList (n: g: {
+      gid = g.gid;
+      who = "groups.${n}";
+    }) cfg.groups)
+    ++ (mapAttrsToList (n: g: {
+      gid = g;
+      who = "deviceGroups.${n}";
+    }) cfg.deviceGroups);
 
   gidCollisions =
     let
-      grouped = foldl'
-        (acc: c: let k = toString c.gid; in acc // { ${k} = (acc.${k} or [ ]) ++ [ c.who ]; })
-        { }
-        gidClaims;
+      grouped = foldl' (
+        acc: c:
+        let
+          k = toString c.gid;
+        in
+        acc // { ${k} = (acc.${k} or [ ]) ++ [ c.who ]; }
+      ) { } gidClaims;
     in
     filter (whos: length whos > 1) (attrValues grouped);
 in
@@ -440,7 +467,9 @@ in
     groups = mkOption {
       type = types.attrsOf groupSubmodule;
       default = { };
-      example = { shared-readers.gid = 3100; };
+      example = {
+        shared-readers.gid = 3100;
+      };
       description = ''
         Cross-host GROUP number convergence, independent of the per-app
         `identities` above -- one structured entry per group that
@@ -475,7 +504,11 @@ in
     deviceGroups = mkOption {
       type = types.attrsOf types.int;
       default = { };
-      example = { video = 401; render = 402; input = 404; };
+      example = {
+        video = 401;
+        render = 402;
+        input = 404;
+      };
       description = ''
         Groups whose NAME is fixed by the platform -- the device, session and admin groups a distro
         and its udev rules already know about (`wheel`, `video`, `render`, `audio`, `input`, `kvm`,
@@ -495,8 +528,14 @@ in
     deviceGroupRange = mkOption {
       type = types.submodule {
         options = {
-          lower = mkOption { type = types.ints.positive; default = 400; };
-          upper = mkOption { type = types.ints.positive; default = 499; };
+          lower = mkOption {
+            type = types.ints.positive;
+            default = 400;
+          };
+          upper = mkOption {
+            type = types.ints.positive;
+            default = 499;
+          };
         };
       };
       default = { };
@@ -511,8 +550,14 @@ in
     identityRange = mkOption {
       type = types.submodule {
         options = {
-          lower = mkOption { type = types.ints.positive; default = 3000; };
-          upper = mkOption { type = types.ints.positive; default = 3999; };
+          lower = mkOption {
+            type = types.ints.positive;
+            default = 3000;
+          };
+          upper = mkOption {
+            type = types.ints.positive;
+            default = 3999;
+          };
         };
       };
       default = { };
@@ -561,26 +606,28 @@ in
     };
 
     podSecurity = mkOption {
-      type = types.attrsOf (types.submodule {
-        options = {
-          pod = mkOption {
-            type = types.attrs;
-            description = "Fields that belong on the Pod's own `spec.securityContext`.";
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            pod = mkOption {
+              type = types.attrs;
+              description = "Fields that belong on the Pod's own `spec.securityContext`.";
+            };
+            container = mkOption {
+              type = types.attrs;
+              description = "Fields that belong on this container's `securityContext` specifically.";
+            };
+            env = mkOption {
+              type = types.attrsOf types.str;
+              description = ''
+                Extra environment variables this identity's variant needs
+                (`PUID`/`PGID` for `"puid"`; empty for `"native"`, which
+                needs no environment-level help to reach its uid at all).
+              '';
+            };
           };
-          container = mkOption {
-            type = types.attrs;
-            description = "Fields that belong on this container's `securityContext` specifically.";
-          };
-          env = mkOption {
-            type = types.attrsOf types.str;
-            description = ''
-              Extra environment variables this identity's variant needs
-              (`PUID`/`PGID` for `"puid"`; empty for `"native"`, which
-              needs no environment-level help to reach its uid at all).
-            '';
-          };
-        };
-      });
+        }
+      );
       readOnly = true;
       default = mapAttrs (_: mkPodSecurityFor) cfg.identities;
       description = ''
@@ -614,124 +661,141 @@ in
         '';
       }
     ]
-    ++ map
-      (names: {
-        assertion = false;
-        message = ''
-          nixiam.posix.identities: uid ${toString cfg.identities.${elemAt names 0}.uid}
-          is claimed by more than one identity: ${concatStringsSep ", " names}.
-          Two identities sharing a uid is invisible at declaration time and
-          stays invisible at runtime too -- both start, both write files,
-          and each one can now silently read and overwrite the other's
-          data, discovered (if ever) only when one of them behaves as if
-          it has files it never wrote. Give every identity its own uid.
-        '';
-      })
-      uidCollisions
-    ++ map
-      (names: {
-        assertion = false;
-        message = ''
-          nixiam.posix: one gid is claimed by more than one declaration:
-          ${concatStringsSep ", " names}
+    ++ map (names: {
+      assertion = false;
+      message = ''
+        nixiam.posix.identities: uid ${toString cfg.identities.${elemAt names 0}.uid}
+        is claimed by more than one identity: ${concatStringsSep ", " names}.
+        Two identities sharing a uid is invisible at declaration time and
+        stays invisible at runtime too -- both start, both write files,
+        and each one can now silently read and overwrite the other's
+        data, discovered (if ever) only when one of them behaves as if
+        it has files it never wrote. Give every identity its own uid.
+      '';
+    }) uidCollisions
+    ++ map (names: {
+      assertion = false;
+      message = ''
+        nixiam.posix: one gid is claimed by more than one declaration:
+        ${concatStringsSep ", " names}
 
-          Checked across `identities` (after UPG resolution -- an unset `gid` resolves to that
-          identity's own `uid`), `groups`, and `deviceGroups`, because a gid is one number in one
-          kernel namespace no matter which table declared it. Same failure as the uid collision
-          above, one level removed: everything holding this gid can read anything group-readable
-          belonging to anything else holding it.
+        Checked across `identities` (after UPG resolution -- an unset `gid` resolves to that
+        identity's own `uid`), `groups`, and `deviceGroups`, because a gid is one number in one
+        kernel namespace no matter which table declared it. Same failure as the uid collision
+        above, one level removed: everything holding this gid can read anything group-readable
+        belonging to anything else holding it.
 
-          A collision that crosses two tables is the likely one, and the hard one to spot by eye:
-          neither declaration looks wrong on its own, and they are usually in different files.
+        A collision that crosses two tables is the likely one, and the hard one to spot by eye:
+        neither declaration looks wrong on its own, and they are usually in different files.
 
-          Give each its own gid, or -- if two things genuinely must share one -- say so by pointing
-          both at the same entry rather than by writing the number twice.
-        '';
-      })
-      gidCollisions
-    ++ map
-      (name:
-        let
-          ident = cfg.identities.${name};
-          r = cfg.identityRange;
-          offenders =
-            lib.optional (ident.uid < r.lower || ident.uid > r.upper) "uid ${toString ident.uid}"
-              ++ lib.optional
-              (resolvedGid ident < r.lower || resolvedGid ident > r.upper)
-              "gid ${toString (resolvedGid ident)}";
-        in
-        {
-          assertion = false;
-          message = ''
-            nixiam.posix.identities.${name}: ${concatStringsSep " and " offenders} falls outside
-            nixiam.posix.identityRange (${toString r.lower}-${toString r.upper}).
+        Give each its own gid, or -- if two things genuinely must share one -- say so by pointing
+        both at the same entry rather than by writing the number twice.
+      '';
+    }) gidCollisions
+    ++
+      map
+        (
+          name:
+          let
+            ident = cfg.identities.${name};
+            r = cfg.identityRange;
+            offenders =
+              lib.optional (ident.uid < r.lower || ident.uid > r.upper) "uid ${toString ident.uid}"
+              ++ lib.optional (
+                resolvedGid ident < r.lower || resolvedGid ident > r.upper
+              ) "gid ${toString (resolvedGid ident)}";
+          in
+          {
+            assertion = false;
+            message = ''
+              nixiam.posix.identities.${name}: ${concatStringsSep " and " offenders} falls outside
+              nixiam.posix.identityRange (${toString r.lower}-${toString r.upper}).
 
-            A number below 1000 is one the system allocates BY ITSELF, descending from 999, for any
-            account created without an explicit uid -- and it records that choice in host-local
-            state. Publishing such a number as a fleet-wide fact does not make it fleet-wide; it
-            enshrines one machine's accident and leaves the next machine free to hand the same
-            number to something else. A number at or above 1000 is in human-login territory.
+              A number below 1000 is one the system allocates BY ITSELF, descending from 999, for any
+              account created without an explicit uid -- and it records that choice in host-local
+              state. Publishing such a number as a fleet-wide fact does not make it fleet-wide; it
+              enshrines one machine's accident and leaves the next machine free to hand the same
+              number to something else. A number at or above 1000 is in human-login territory.
 
-            This most often means an identity was adopted by copying whatever the host had already
-            auto-allocated. That is the one adoption route that cannot work: pick a number in the
-            band, and migrate the data to it.
+              This most often means an identity was adopted by copying whatever the host had already
+              auto-allocated. That is the one adoption route that cannot work: pick a number in the
+              band, and migrate the data to it.
 
-            If this identity genuinely must sit outside the band, widen `identityRange` -- once,
-            visibly, with the reason -- rather than leaving the number unexplained here.
-          '';
-        })
-      (lib.filter
-        (name:
-          let i = cfg.identities.${name}; r = cfg.identityRange; in
-          # An identity whose number was ENCOUNTERED rather than chosen is exempt -- see the
+              If this identity genuinely must sit outside the band, widen `identityRange` -- once,
+              visibly, with the reason -- rather than leaving the number unexplained here.
+            '';
+          }
+        )
+        (
+          lib.filter (
+            name:
+            let
+              i = cfg.identities.${name};
+              r = cfg.identityRange;
+            in
+            # An identity whose number was ENCOUNTERED rather than chosen is exempt -- see the
             # `encountered` option. Postgres at 26 and grafana at 472 are not drift to be corrected;
             # they are facts about someone else's image, and a band assertion that cannot express
             # that would simply be widened until it asserted nothing.
-          i.encountered == null
-            && (i.uid < r.lower || i.uid > r.upper
-            || resolvedGid i < r.lower || resolvedGid i > r.upper))
-        (attrNames cfg.identities))
+            i.encountered == null
+            && (i.uid < r.lower || i.uid > r.upper || resolvedGid i < r.lower || resolvedGid i > r.upper)
+          ) (attrNames cfg.identities)
+        )
 
     # `groups` shares identities' band -- both are numbers this fleet hands out.
-    ++ map
-      (name: {
-        assertion = false;
-        message = ''
-          nixiam.posix.groups.${name}.gid = ${toString cfg.groups.${name}.gid} falls outside
-          nixiam.posix.identityRange (${toString cfg.identityRange.lower}-${toString cfg.identityRange.upper}).
+    ++
+      map
+        (name: {
+          assertion = false;
+          message = ''
+            nixiam.posix.groups.${name}.gid = ${toString cfg.groups.${name}.gid} falls outside
+            nixiam.posix.identityRange (${toString cfg.identityRange.lower}-${toString cfg.identityRange.upper}).
 
-          `groups` holds cross-host shared groups THIS fleet hands out, so it shares the band with
-          `identities` for the same reason: nothing else allocates there.
+            `groups` holds cross-host shared groups THIS fleet hands out, so it shares the band with
+            `identities` for the same reason: nothing else allocates there.
 
-          If this is a platform-named device group (`video`, `render`, `input`, `wheel`, ...) it is
-          in the wrong table -- those go in `deviceGroups`, which has its own low band precisely
-          because they must sit below a distro's dynamic-allocation floor.
-        '';
-      })
-      (lib.filter
-        (n:
-          let g = cfg.groups.${n}; r = cfg.identityRange;
-          in g.encountered == null && (g.gid < r.lower || g.gid > r.upper))
-        (attrNames cfg.groups))
+            If this is a platform-named device group (`video`, `render`, `input`, `wheel`, ...) it is
+            in the wrong table -- those go in `deviceGroups`, which has its own low band precisely
+            because they must sit below a distro's dynamic-allocation floor.
+          '';
+        })
+        (
+          lib.filter (
+            n:
+            let
+              g = cfg.groups.${n};
+              r = cfg.identityRange;
+            in
+            g.encountered == null && (g.gid < r.lower || g.gid > r.upper)
+          ) (attrNames cfg.groups)
+        )
 
     # `deviceGroups` gets the OPPOSITE bound, and the upper one is the load-bearing half.
-    ++ map
-      (name: {
-        assertion = false;
-        message = ''
-          nixiam.posix.deviceGroups.${name} = ${toString cfg.deviceGroups.${name}} falls outside
-          nixiam.posix.deviceGroupRange (${toString cfg.deviceGroupRange.lower}-${toString cfg.deviceGroupRange.upper}).
+    ++
+      map
+        (name: {
+          assertion = false;
+          message = ''
+            nixiam.posix.deviceGroups.${name} = ${toString cfg.deviceGroups.${name}} falls outside
+            nixiam.posix.deviceGroupRange (${toString cfg.deviceGroupRange.lower}-${toString cfg.deviceGroupRange.upper}).
 
-          The upper bound is the one that matters: above a distro's `SYS_GID_MIN` (500 on Arch) a
-          package install can dynamically allocate this same number for something else, and the
-          pinning that this table exists to provide is silently undone on the next machine.
+            The upper bound is the one that matters: above a distro's `SYS_GID_MIN` (500 on Arch) a
+            package install can dynamically allocate this same number for something else, and the
+            pinning that this table exists to provide is silently undone on the next machine.
 
-          If this is a shared group this fleet hands out rather than a platform-named device group,
-          it belongs in `groups`, which uses the high band.
-        '';
-      })
-      (lib.filter
-        (n: let g = cfg.deviceGroups.${n}; r = cfg.deviceGroupRange; in g < r.lower || g > r.upper)
-        (attrNames cfg.deviceGroups));
+            If this is a shared group this fleet hands out rather than a platform-named device group,
+            it belongs in `groups`, which uses the high band.
+          '';
+        })
+        (
+          lib.filter (
+            n:
+            let
+              g = cfg.deviceGroups.${n};
+              r = cfg.deviceGroupRange;
+            in
+            g < r.lower || g > r.upper
+          ) (attrNames cfg.deviceGroups)
+        );
   };
 }
