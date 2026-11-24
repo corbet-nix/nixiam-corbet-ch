@@ -25,7 +25,7 @@ in
 {
   exampleResults = [
     (check "example/posix-registry-evaluates"
-      (builtins.tryEval (builtins.seq examplePosixRegistry.config.system.build.toplevel true)).success
+      (builtins.tryEval (builtins.seq examplePosixRegistry.config.system.build.toplevel.drvPath true)).success
       "the shipped example (examples/posix-registry) failed to evaluate -- it is meant to be internally consistent by construction"
     )
   ];

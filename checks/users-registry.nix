@@ -50,7 +50,7 @@ let
           usersModule
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 
@@ -62,7 +62,7 @@ let
           usersModule
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 in
@@ -92,7 +92,7 @@ in
     )
 
     (check "users-registry/example-evaluates"
-      (builtins.tryEval (builtins.seq exampleUsersRegistry.config.system.build.toplevel true)).success
+      (builtins.tryEval (builtins.seq exampleUsersRegistry.config.system.build.toplevel.drvPath true)).success
       "the shipped example (examples/users-registry) failed to evaluate -- it is meant to be internally consistent by construction"
     )
   ];

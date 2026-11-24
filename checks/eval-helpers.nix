@@ -42,7 +42,7 @@ let
           posixModule
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 
@@ -54,7 +54,7 @@ let
           nixiamModules.packages
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 
@@ -67,7 +67,7 @@ let
           nixiamModules."posix-applied"
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 

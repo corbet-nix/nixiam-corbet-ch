@@ -23,7 +23,7 @@ let
           lldapReconcileModule
           bareStubs
           extraConfig
-        ]).system.build.toplevel
+        ]).system.build.toplevel.drvPath
         true
     )).success;
 in
