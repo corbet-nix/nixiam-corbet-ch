@@ -1,775 +1,465 @@
-# nixiam — IAM infrastructure: LDAP, SSO, and the cross-host POSIX registry
+# nixiam
 
 <!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
 **Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
 <!-- ccid:security:end -->
 
-IAM infrastructure for a self-hosted deployment, packaged as five NixOS
-modules under one flake:
+## What this repository provides
 
-Scope note: nixiam covers identity **and access** — including the tooling by which a host
-reaches a secret at all (`age`, `sops`) and the vault clients an operator recovers with
-(`bitwarden`, `bitwarden-cli`, `rbw`). Decrypting a secret is an access-control act, so it is
-filed here rather than treated as generic developer tooling.
+`nixiam` is one repository in a family of `nix*` repositories that each own one concern of a
+NixOS fleet. It provides identity, access and credential infrastructure as NixOS modules under
+one `nixiam.*` option namespace:
 
-The baseline is declared once under the operator-facing name and mapped per backend, because the
-two package sets do not always agree on it: `bitwarden` is the pacman name, while nixpkgs renamed
-that attribute to `bitwarden-desktop` and kept the old name as a `throw`-aliased placeholder. A
-name is treated as resolvable on NixOS only if it is both present AND forceable — an attribute
-that exists but throws when instantiated (a rename placeholder, or a package held back by a
-dependency marked insecure) is reported by this module's own assertion, naming the package,
-rather than surfacing later as an opaque nixpkgs error during a host build.
+- an LDAP directory (`lldap`) and an OIDC/SSO provider (`pocket-id`) in front of it;
+- a self-hosted, Bitwarden-compatible password vault (`vaultwarden`), with `pocket-id` usable as
+  an optional SSO front door;
+- a cross-host POSIX uid/gid registry (`posix`) that also generates the Kubernetes
+  `securityContext` each identity implies;
+- a declarative human identity registry (`users`) and a timer-driven reconciler
+  (`lldap-reconcile`) that projects it into a running `lldap` directory;
+- a baseline package policy (`packages`) for the tools used around this infrastructure.
 
-1. **An identity-provider stack** — an LDAP directory
-   ([lldap](https://github.com/lldap/lldap)) and the OIDC/SSO provider
-   ([pocket-id](https://github.com/pocket-id/pocket-id)) that sits in front
-   of it. This is "identity" in the everyday sense — a human's login and
-   the directory that remembers it.
-2. **A cross-host POSIX uid/gid registry** (`posix.nix`) — one uid/gid per
-   name, and the Kubernetes `securityContext` each identity implies,
-   generated from the same declaration. Pure data — no daemon, no process,
-   nothing that ever starts. This is "identity" in a completely different
-   sense — which number a host or container runs as, and what it is
-   allowed to touch — not a human's login credential at all.
-3. **A declarative human identity registry** (`users.nix`) — one entry per
-   real person: that they exist, which lldap groups they belong to, and
-   (by name, into the registry above) which POSIX identity is theirs. Pure
-   data, the same discipline as `posix.nix`. See
-   ["The human identity registry"](#the-human-identity-registry-and-the-line-that-makes-it-safe)
-   below for exactly where this stops and lldap's own runtime state begins.
-4. **The mechanism that projects that registry into a running lldap**
-   (`lldap-reconcile.nix`) — a systemd timer that creates whatever `users.nix`
-   declares and lldap does not have yet, and reports — never silently
-   removes — anything lldap has that the registry does not declare. See the
-   same section below for why that asymmetry is the single most important
-   property of this module.
+The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
+no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
+discipline. The services (`lldap`, `pocket-id`, `vaultwarden`) and the reconciler are NixOS-only.
+The flake description and the module headers describe this repository as the successor to
+`nixid`, with the standalone `nixposix` registry folded back in as `nixiam.posix.*`.
 
-All five are IAM: identity, access, and credentials for whatever is asking —
-a person authenticating through a browser, or a workload asking to open a
-file or start a pod as a given uid. That is this repo's whole thesis, and
-the reason it is named `nixiam` rather than `nixid`: see
-["Why posix folded back in"](#why-posix-folded-back-in) below for the
-repository history behind that name, and exactly which option paths moved
-as a result.
+## Public schema, private registry
 
-**Status: alpha.** All five modules are extracted, wired into `flake.nix`,
-and checked in CI. Several independent `nix flake check` groups exist —
-see [Verifying](#verifying) below.
+This repository owns the option schema, validation, the derived `podSecurity` shape and the
+reconciliation mechanism. The names, people, email addresses, group memberships, uid/gid
+assignments, domains and endpoints of a real deployment belong in that deployment's private
+infrastructure repository. Examples and checks here use invented names and numbers only.
 
-The lldap and pocket-id modules have also been exercised by an external
-consumer. That is runtime evidence, but it is deliberately not an identity
-or topology record for this public mechanism repository. The
-`modules-evaluate` check establishes that the modules evaluate, not that a
-login succeeds. There is still no automated `nixosTest` starting lldap,
-binding a port, or performing an OIDC round trip.
+## Layout
 
-## Public mechanism, private registry
+```text
+nixiam/
+  flake.nix
+  modules/
+    lldap.nix                    # entrypoint: service wiring, interface check, static user
+    lldap/
+      identity.nix               # domain, baseDn, adminUser, adminEmail
+      network.nix                # ldapHost/ldapPort, httpHost/httpPort, exposeOnInterfaces
+      server.nix                 # package, secret paths, uid/gid, state, dependsOnUnits
+    pocket-id.nix                # OIDC/SSO provider process
+    vaultwarden.nix              # password vault, optional pocket-id SSO
+    posix.nix                    # entrypoint: enable/domain plus cross-table assertions
+    posix/
+      identities.nix             # identities, identityRange
+      groups.nix                 # groups, deviceGroups, deviceGroupRange, allGroups
+      podsecurity.nix            # podSecurity (generated securityContext)
+    posix-applied.nix            # compares the registry with users.users/users.groups
+    users.nix                    # human identity registry; standalone lldap groups
+    lldap-reconcile.nix          # entrypoint: model rendering, script, units
+    lldap-reconcile/
+      credential.nix             # apiUrl, adminUsername, credentialFile
+      schedule.nix               # dependsOnUnits, onBootSec, interval
+    packages.nix                 # backend-neutral baseline package policy
+    packages.nixos.nix           # NixOS backend
+    packages.arch.nix            # system-manager/Arch backend
+  checks/
+    default.nix                  # modules-evaluate and eval-tests
+    fixtures.nix                 # shared fixtures
+    eval-helpers.nix             # shared evaluation helpers
+    posix-purity.nix
+    module-assertions.nix
+    podsecurity.nix
+    backend-parity.nix
+    examples.nix
+    users-registry.nix
+    lldap-reconcile.nix
+  examples/
+    host/configuration.nix
+    posix-registry/configuration.nix
+    users-registry/configuration.nix
+  experiments/
+    README.md
+    mock-lldap.py
+    lldap-reconcile-harness.nix
+    run-lldap-reconcile-proof.sh
+  studies/README.md
+```
 
-This public repository owns the option schema, validation, derived
-`podSecurity` shape and reconciliation mechanism. A consumer's actual account
-names, people, email addresses, group memberships, UID/GID assignments,
-identity domain, endpoints and keys belong in that consumer's private
-infrastructure/secrets repository. They are not secrets in the narrow
-cryptographic sense, but together they are an account and authorization map.
+## Flake outputs
 
-Examples and checks here use invented names and numbers only. Public nixiam
-must never become the canonical numeric/account registry for a real
-deployment; it provides the type-safe mechanism that a private registry
-instantiates.
+| Output | Value |
+|---|---|
+| `nixosModules.lldap` | `modules/lldap.nix` |
+| `nixosModules."pocket-id"` | `modules/pocket-id.nix` |
+| `nixosModules.vaultwarden` | `modules/vaultwarden.nix` |
+| `nixosModules.posix` | `modules/posix.nix` |
+| `nixosModules."posix-applied"` | `modules/posix-applied.nix` |
+| `nixosModules.users` | `modules/users.nix` |
+| `nixosModules."lldap-reconcile"` | `modules/lldap-reconcile.nix` |
+| `nixosModules.packages` | `modules/packages.nixos.nix` |
+| `systemManagerModules.posix` | `modules/posix.nix` |
+| `systemManagerModules.default` | `modules/posix.nix` |
+| `systemManagerModules.packages` | `modules/packages.arch.nix` |
+| `darwinModules.posix` | `modules/posix.nix` |
+| `darwinModules.default` | `modules/posix.nix` |
+| `checks.<system>.modules-evaluate` | full NixOS evaluation of every exported module |
+| `checks.<system>.eval-tests` | evaluation-time test groups |
+| `formatter.<system>` | `nixfmt-rfc-style` |
 
-## Scope
+The supported systems are `x86_64-linux` and `aarch64-linux`. The flake has no
+`homeManagerModules` and no `lib` output.
 
-Identity — the human/login kind — is its own concern, not a feature of any
-one consumer. This repo exists specifically because a mail stack is only
-ONE of several things that authenticate against an identity directory — a
-self-hosted git forge and a Kubernetes dashboard are two more, equally
-valid, equally unrelated to mail. Bundling `lldap`/`pocket-id` inside a
-mail-transport repo would have made every non-mail consumer depend on a
-package whose name and scope had nothing to do with what they actually
-needed. See [nixmail](https://github.com/corbet-nix/nixmail-corbet-ch)'s
-own README for the mirror image of this decision: it deliberately ships no
-directory server or SSO provider and says so, pointing here instead.
+`modules/posix.nix` is the only module exported to all three module systems, because it uses
+only `options` and `config.assertions`. `modules/users.nix` is pure data too, but is exported
+only as a NixOS module; its sole consumer in this repository, `lldap-reconcile`, is NixOS-only.
 
-This repo, in turn, ships no mail transport, no webmail, and no
-mail-specific LDAP schema (which groups/attributes a mail server expects
-to find in the directory) — that's `nixmail`'s `stalwart.nix` `ldap.*`
-options, or whatever else you point at this directory. Nor does it walk a
-dataset tree and call `chown` — `posix.nix` answers only "who" (a uid/gid
-and the securityContext it implies); a sibling repo,
-[nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch),
-answers "where, and what shape" and is the one thing allowed to consume
-this registry, never the other way around.
-
-## What this is
-
-- **`lldap.nix`** — the LDAP directory itself: the user/group store every
-  other service authenticates against, with its own small admin web
-  UI/API. Manages the SERVER only (process, listeners, systemd unit) —
-  it deliberately exposes no options for declaring users, groups, or
-  passwords. Those are live data, not configuration; provision them
-  through lldap's own admin UI/API or a restore from backup. See the
-  module's own header comment for the failure mode behind
-  its static-uid requirement, and for lldap's own attribute-name
-  lowercasing behavior (a trap for anything that reads from it
-  case-sensitively).
-- **`pocket-id.nix`** — the OIDC/SSO identity provider in front of that
-  directory: what a relying-party application actually redirects a user
-  to for login. Manages the pocket-id PROCESS (how it starts, its
-  listener, its encryption-key credential, a pinned uid/gid for stable
-  ownership of persisted data) — and nothing about how it talks to the
-  directory. See "What this deliberately does not do" below; it is the
-  single most important thing to understand about this module.
-- **`posix.nix`** — the cross-host POSIX identity registry:
-  `nixiam.posix.identities.<name> = { uid; gid; variant; ... }` and,
-  generated straight from it, `nixiam.posix.podSecurity.<name>` — the
-  Kubernetes `securityContext` that identity implies, split into
-  `pod`/`container`/`env` the same way Kubernetes itself splits a
-  securityContext across those three places. Nothing else across hosts
-  should ever declare a raw uid/gid number a second time next to a
-  dataset path or a pod spec; it declares a NAME here instead. THIS
-  MODULE IS PURE DATA — no `systemd.services`, no
-  `environment.systemPackages`, no `pkgs` argument at all, not even a
-  `users.users`/`users.groups` entry. See "Why posix folded back in"
-  below for the full reasoning behind that boundary, and
-  `checks/default.nix`'s `posix-purity` group for where it is
-  mechanically enforced, not merely argued.
-- **`users.nix`** — the human identity registry: `nixiam.users.<name> =
-  { posixIdentity; groups; displayName; email; enable; acknowledgeRemoval;
-  }`. Pure data, the identical discipline as `posix.nix` — no `pkgs`
-  argument, no `systemd.services`, nothing that ever runs. Declares that a
-  human exists, which lldap groups they belong to, and (by NAME into
-  `nixiam.posix.identities`, never a raw uid) which POSIX identity is
-  theirs. See ["The human identity registry"](#the-human-identity-registry-and-the-line-that-makes-it-safe)
-  below for exactly where this registry stops and lldap's own runtime
-  state begins.
-- **`lldap-reconcile.nix`** — the mechanism, and the only thing in this
-  repo allowed to read `nixiam.users` and act on it: a systemd timer that
-  creates whatever a declared, `enable = true` person is missing from a
-  running lldap directory (their account, any group they should belong to,
-  that membership), and REPORTS — never silently removes — anything lldap
-  has that the registry does not declare. The one, deliberately narrow,
-  opt-in exception is covered in the same section below.
-- **`vaultwarden.nix`** — a self-hosted, Bitwarden-compatible password
-  vault, with pocket-id wireable in as an OPTIONAL OIDC/SSO front door
-  (`nixiam.vaultwarden.sso.*`) alongside — never instead of — the master
-  password. Manages the vaultwarden PROCESS only (listener, database
-  backend, a pinned uid/gid), the same non-goal `lldap.nix` states for
-  itself: what's actually stored in the vault is live state this module
-  never touches. See the module's own header for why the master password
-  stays even with SSO on.
-
-lldap, pocket-id and vaultwarden are named after the real upstream project
-behind them, not an abstract role ("ldap-directory", "oidc-provider",
-"password-vault") — a generic interface with exactly one implementation
-behind it documents a boundary that doesn't exist. If a second directory,
-SSO, or vault backend is ever added here, it gets its own module.
-`posix.nix` and `users.nix` have no upstream project behind them at all —
-both are this repo's own pure-data tables, named for what they hold rather
-than what they wrap.
-
-## The human identity registry, and the line that makes it safe
-
-A human identity today has (at least) four independent places that each
-claim to know who they are: a POSIX uid/gid, an lldap directory entry, a
-network ACL group, and a local Unix account. None of the four asserts that
-it agrees with any of the others — exactly the duplication this repo
-already removed once for a disk
-([nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch)'s
-`disks`) and once for an app/container identity (`posix.identities` above).
-`users.nix` is the same fix applied to a HUMAN, with one line drawn
-deliberately, because the failure mode on the wrong side of it is worse
-than a drifted uid: lldap sits behind the SSO shared across hosts, so getting the
-CREDENTIAL half of this wrong does not just corrupt a file, it locks a
-real person out of everything at once, or leaks the one secret that
-unlocks every directory entry simultaneously.
-
-**NON-SECRET DEPLOYMENT CONFIGURATION** — declared in
-`nixiam.users.<name>`, but kept in the consuming deployment's private Infra
-because it maps real people and authorization:
-
-- that this name exists as a human identity at all
-- which lldap groups they belong to (additive membership only — see below)
-- which `nixiam.posix.identities.<name>` entry is their uid/gid, by NAME,
-  never a raw number restated here
-- a display name and a contact email
-
-**STATE** — never here, never movable here no matter how it's stored:
-
-- password hashes, TOTP secrets, sessions, last-login. lldap owns these
-  exclusively, permanently — not a policy choice, a structural property of
-  the Nix store being world-readable on every machine that has ever built
-  this configuration. `lldap-reconcile.nix`'s own generated script cannot
-  even accidentally cross this line: lldap's `CreateUserInput`/
-  `UpdateUserInput` GraphQL types have no password field of any kind (see
-  `lldap-reconcile.nix`'s own header for exactly where that was confirmed).
-- anything a human changes about their own account at runtime — a password
-  reset must never require a redeploy, the same reason `lldap.nix`'s own
-  `adminPasswordFile` is read once, at first start, and never re-applied.
-
-### The reconciler never deletes — the load-bearing decision
-
-`lldap-reconcile.nix` creates a declared user if absent, creates a declared
-group if absent, and creates a declared membership if absent. It does
-**not** remove a user or a membership lldap has that the registry does not
-declare — not once, not ever, by default — because lldap sitting behind
-SSO means a deletion locks a real person out of every service behind it
-simultaneously, with no automatic undo once the mutation lands. Undeclared
-drift is reported: a `WARN` line naming exactly what is undeclared, and a
-non-zero exit, every single reconcile tick until the drift is resolved one
-way or the other by a human.
-
-This mirrors a decision this same nix* family already made for the
-identical reason: [nixiac](https://github.com/corbet-nix/nixiac-corbet-ch)
-inverts Crossplane's own default management policy from
-"observe, create, update, delete" to "observe only, orphan on removal",
-specifically because a destructive default must be asked for in writing
-rather than inherited from a framework.
-
-The ONE way to get an actual deletion out of this reconciler is per-person
-and opt-in: set `nixiam.users.<name>.enable = false` and
-`nixiam.users.<name>.acknowledgeRemoval` to a written reason (a sentence,
-not a boolean — the identical `nixiac`-style reasoning: a boolean is
-invisible in a diff and in `git blame`; a sentence survives both). Leaving
-`acknowledgeRemoval` unset with `enable = false` reports that person as
-drift and leaves them alone forever, same as a name the registry has never
-heard of at all.
-
-Both properties — idempotency (running twice performs zero mutations the
-second time) and the deletion-refusal behavior in both directions — were
-proven by actually executing this repo's own generated script against a
-local mock of lldap's API, never a live lldap; see
-[`experiments/README.md` #012](experiments/README.md#012--lldap-reconcile-idempotency--deletion-refusal-executed-against-a-local-mock)
-and its write-up in `studies/README.md`.
-
-## Why posix folded back in
-
-`posix.nix` was a cross-host table of "this name is uid N, gid M" and the
-Kubernetes `securityContext` it implies — pure data, no daemon, no
-process, nothing that ever ran. It shared this repo (then named `nixid`)
-with the two real, running services above, until a genuine split moved it
-out to its own repository, `nixposix`, on two grounds: a uid/gid table is
-portable to every backend an operator manages (NixOS, system-manager, AND
-nix-darwin — nixid's own `lldap`/`pocket-id` have no nix-darwin
-equivalent, so nixid never exported `darwinModules` at all), and the
-registry has no relationship to LDAP or OIDC whatsoever — a reader
-arriving at a repo named for an identity-provider stack to find a
-completely unrelated POSIX uid/gid table was a real discoverability cost.
-
-That split is now reversed, and `posix.nix` is back — as `nixiam.posix.*`,
-under an ADDED `.posix` level it never had as a bare `nixposix.*`, and
-under a repo renamed from `nixid` to `nixiam` to say plainly what it
-actually is: **identity, access, and credentials for a host or
-container**, not merely "id". ACL, POSIX uid/gid, and cross-host gid
-convergence are all facets of the same question `lldap`/`pocket-id`
-already answer for a human — WHO this is and WHAT it may do — so they
-belong in the same repo, under the acronym the industry already uses for
-exactly this question, rather than in three repos split by upstream-project
-boundary instead of by what the question actually is. The discoverability
-cost the original split was reasoned against is smaller than the cost of
-scattering one coherent question — identity and access — across
-repositories that each only answer one slice of it.
-
-What did NOT change: `posix.nix` is exactly the options it was as `nixposix`
-(down to its own option descriptions — now split across `modules/posix.nix` plus
-`modules/posix/{identities,groups,podsecurity}.nix` with no option renamed, added, or
-removed), it still exports to
-`nixosModules`, `systemManagerModules`, **and** `darwinModules` from the
-same file (a uid/gid table has no reason not to), and it still ports to
-every backend `lldap.nix`/`pocket-id.nix` cannot (see "What this
-deliberately does not do" below for the specific system-manager barrier
-those two have never been assessed against). Only the repo it lives in,
-and the option prefix in front of it, moved.
-
-**If anything across hosts still imports `nixposix.nixosModules.posix` (or,
-further back, `nixid.nixosModules.posix`), it no longer exists.** Every
-option path changes as follows:
-
-| Oldest (inside nixid, pre-split) | Middle (standalone nixposix) | Current (nixiam) |
-|---|---|---|
-| `config.nixid.posix.enable` | `config.nixposix.enable` | `config.nixiam.posix.enable` |
-| `config.nixid.posix.domain` | `config.nixposix.domain` | `config.nixiam.posix.domain` |
-| `config.nixid.posix.identities.<name>` | `config.nixposix.identities.<name>` | `config.nixiam.posix.identities.<name>` |
-| `config.nixid.posix.groups.<name>` | `config.nixposix.groups.<name>` | `config.nixiam.posix.groups.<name>.gid` |
-| `config.nixid.posix.podSecurity.<name>` | `config.nixposix.podSecurity.<name>` | `config.nixiam.posix.podSecurity.<name>` |
-
-The current group shape is intentionally a clean break from the earlier
-integer leaf: write `groups.<name> = { gid = 3100; };`, not
-`groups.<name> = 3100;`. The structured entry is what makes a
-reason-bearing `encountered` exception possible without adding a second
-group table or weakening the private-band assertion globally.
-
-Known public mechanism consumers at the time of this fold-back, checked by
-direct source read: `nixstorage`'s `modules/reconciler.nix`, `nixmail`'s
-`modules/stalwart.nix`, and `nixarch`'s `modules/device-gids.nix` all read
-`config.nixiam.posix.*` today and needed this path change (from whichever
-of the two older paths they were on). `nixluks` was also checked and does
-**not** actually read it — its own `modules/nixluks.nix` only cites the
-registry's defensive-read pattern as prior art in a comment, while reading
-`config.nixstorage.disks` itself; it needs no change.
-
-⚠ **THIS IS A HARD CUTOVER, AND IT FAILS SILENTLY.** All three known
-consumers read the option defensively (`config.nixiam.posix.… or { }`),
-which is exactly why the fix in each case is a one-line path change, never
-a new flake input — none of nixstorage, nixmail, or nixarch take `nixiam`
-(or, at either earlier point, `nixid`/`nixposix`) as a flake input at all.
-That same defensiveness also means a consumer still reading the OLD path
-does **not** get an evaluation error: identities and groups simply
-**vanish** — no assertion, no warning, and a reconciler that was chowning
-trees to declared uids quietly finds nothing to do. That is the same class
-of failure as a glob matching nothing: the safety mechanism absorbs the
-error. So the three consumer repos above must be repointed **in lockstep
-with, or before**, any host that adopts the renamed `nixiam` — never on a
-lazy migration schedule.
-
-## What this deliberately does not do
-
-**pocket-id's LDAP-sync wiring — which directory it binds to, the bind DN
-and bind password, the search base and filter, and the attribute mapping
-from directory entries onto pocket-id's own user fields — is configured
-entirely out-of-band, through pocket-id's own admin UI/API, and stored
-encrypted inside pocket-id's own database. It is not Nix-declarable
-today**, and `pocket-id.nix` has no options for it: an `ldapSync.*` option
-surface here would describe a Nix-side value pocket-id itself never reads
-at start time. `pocket-id.nix`'s `encryptionKeyFile` is the key that
-protects that stored configuration (the bind password, any SMTP password
-entered the same way) at rest — this module wires the key in; it does not
-and cannot push the sync configuration itself.
-
-This is a real, permanent boundary in what pocket-id exposes as
-declarative configuration versus runtime state — not a piece of
-extraction work still queued. Wire the LDAP sync up once, by hand,
-through the running pocket-id instance's own setup flow, exactly as you
-would on a system this repo had no part in configuring at all. Contrast
-this with `lldap.nix`'s own DIRECTORY-SCHEMA point (which group DNs and
-attribute names a consumer expects to find), which genuinely is
-Nix-declarable and belongs in whichever module consumes the directory —
-a materially different kind of "not shipped here" than pocket-id's.
-
-Also out of scope:
-
-- **A real NixOS VM test** (`nixosTest`) exercising `lldap.nix`/
-  `pocket-id.nix` against actual service startup, beyond pure evaluation.
-  Not started.
-- **`systemManagerModules.lldap`/`."pocket-id"`** — not evaluated for
-  this repo. `pocket-id.nix` in particular touches `users.users`/
-  credentials primitives that may or may not map cleanly onto
-  `system-manager`'s smaller surface. Unassessed, not attempted. `posix.nix`
-  has no such barrier — pure data, no `pkgs` argument at all — which is
-  exactly why it, alone of the three, exports `systemManagerModules` and
-  `darwinModules`.
-- **`darwinModules.posix` proven against a real nix-darwin evaluation.**
-  The alias is offered on the strength of the same "bare `options`/
-  `config.assertions`" reasoning that makes `systemManagerModules.posix`
-  work, but no `nix-darwin` input exists in this repo's own CI to prove it
-  — see `experiments/README.md` #008.
-- **The `groups`/`reconcile` half of `posix.nix` exercised against a real
-  reconciler.** `checks/` proves the registry's shape (readable, typed,
-  collision-free); it does not prove that `nixstorage`'s reconciler
-  behaves correctly against it — see `experiments/README.md` #009.
-
-## The safety model: `posix.nix` never runs anything
-
-Stated once, here, because it is the invariant every check in this
-module's test group exists to uphold, and the property that makes it safe
-for even the smallest host to import:
-
-- **No `systemd.services`, no `environment.systemPackages`, no `pkgs`
-  argument at all.** Not even a `users.users`/`users.groups` entry —
-  nothing this module declares ever runs, writes a file, or touches
-  `/etc/passwd`. A ZFS chown target and a Kubernetes `runAsUser` both take
-  a bare number; neither needs a resolvable `/etc/passwd` line on THIS
-  host to mean anything.
-- **No secrets, credentials, or passwords of any kind.** The schema is
-  public, but a real registry's numbers, names and policy stay in private
-  Infra. If a future identity
-  genuinely needs a secret, that belongs in whatever module actually runs
-  that app — the same way this repo's own `lldap.nix` keeps its
-  `jwtSecretFile` on itself rather than on the registry.
-- **Never a mechanism, only a table.** If a future need genuinely wants
-  automation over this data (walking `identities` and calling `chown`,
-  say), that automation belongs in the module that already knows about
-  paths and datasets — never here. The moment this module grows a systemd
-  unit "just this once," every future host that imports it for the data
-  alone also inherits whatever that unit does, whether or not it has the
-  storage the unit assumes. Concretely: this registry answers "who"; a
-  sibling module elsewhere (`nixstorage`) answers "where, and what shape,"
-  and is the one thing allowed to consume this one, never the other way
-  around.
-
-This is no longer just an argument in prose. `checks/default.nix`'s
-`posix-purity` group fails `nix flake check` if `posix.nix`'s (or any
-`modules/posix/*.nix` file's) function ever binds a `pkgs` argument, or if composing `nixosModules.posix` alone
-(see `examples/posix-registry`) ever changes `systemd.services` or
-`environment.systemPackages` relative to the identical system with the
-module absent entirely — with meta-tests proving the comparison itself
-has teeth, not merely that the real module happens not to violate it
-today.
-
-## The `domain` failure `posix.nix` exists to prevent
-
-`nixiam.posix.domain` is the identity domain every host shares for
-anything that maps NAMES across a trust boundary rather than trusting
-numbers directly. Its first, and so far only, real consumer is NFSv4
-idmapd's own `Domain=` setting.
-
-The failure this one shared value exists to prevent is difficult to
-diagnose because BASIC ownership keeps working the entire time it is
-broken. NFSv4 maps uids/gids to and from
-`name@domain` strings on the wire; if a client's idmapd `Domain=` does not
-match the server's, idmapd silently falls back to guessing the domain
-from the client's own DNS search domain instead — and if that guess
-doesn't match either, every NFSv4 ACL-touching syscall starts paying a
-failed kernel upcall: `llistxattr` (reading the NFSv4 ACL attribute),
-`getfacl`, and the per-entry `stat`/`statx` a file manager or shell issues
-while just listing a directory. A failed upcall can make ACL-related
-metadata operations extremely slow even for a plain directory. Ordinary
-AUTH_SYS ownership checks (owner/group/
-other bits, the numeric uid/gid a `stat()` returns) are completely
-unaffected, because AUTH_SYS passes uids and gids over the wire as plain
-NUMBERS — no name mapping, no idmapd involvement at all. That is exactly
-why this goes unnoticed for so long in practice: files still open, still
-read, still show the right owner; only the NFSv4-ACL-specific path is
-silently paying seconds per call, and nothing in the symptom points at
-"domain string mismatch" as the cause. One value, declared once here and
-referenced by every idmapd-touching module on every host that shares this
-registry's users, is what makes it structurally impossible for the two
-ends to drift apart by a typo.
-
-`nixiam.posix.groups` guards the same class of failure from the other
-protocol path: NFS's AUTH_SYS security flavor authenticates a request by
-sending the calling uid/gid as plain numbers, with no name lookup at all.
-If the SAME group name resolves to DIFFERENT gid numbers on two machines
-that share an NFS export, each machine's kernel still faithfully checks
-"does the caller's numeric gid match the file's numeric gid" — and gets a
-different answer depending on which machine asked, silently granting
-access on one and denying it on the other. This has been observed across a
-real, small multi-machine deployment: a group left to auto-allocate
-independently on each host ended up numbered differently on each one, and
-reconverging it required an explicit rename pass on every machine that had
-drifted, after the mismatch was already causing wrong access. Declaring
-the number once, here, is what makes that drift structurally impossible
-instead of something to remember to check.
-
-## Quickstart
+## Usage
 
 ```nix
 {
-  inputs.nixiam.url = "github:<owner>/<repo>"; # no public remote yet
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.nixiam.url = "git+https://git.corbet.ch/corbet-nix/nixiam-corbet-ch.git";
 
-  # host configuration.nix:
-  imports = [
-    inputs.nixiam.nixosModules.lldap
-    inputs.nixiam.nixosModules."pocket-id"
-    inputs.nixiam.nixosModules.posix
-  ];
+  outputs = { self, nixpkgs, nixiam }: {
+    nixosConfigurations.host-a = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        nixiam.nixosModules.lldap
+        nixiam.nixosModules."pocket-id"
+        nixiam.nixosModules.posix
+        nixiam.nixosModules.users
+        nixiam.nixosModules."lldap-reconcile"
 
-  nixiam.lldap = {
-    enable = true;
-    domain = "example.org";                       # placeholder — your real domain
-    jwtSecretFile = "/run/secrets/lldap-jwt";
-    adminPasswordFile = "/run/secrets/lldap-admin";
-    keySeedEnvFile = "/run/secrets/lldap-seed";
-  };
+        ({ ... }: {
+          nixiam.lldap = {
+            enable = true;
+            domain = "example.org";
+            jwtSecretFile = "/run/secrets/lldap-jwt";
+            adminPasswordFile = "/run/secrets/lldap-admin";
+            keySeedEnvFile = "/run/secrets/lldap-key-seed";
+          };
 
-  nixiam.pocketId = {
-    enable = true;
-    publicUrl = "https://id.example.org";
-    encryptionKeyFile = "/run/secrets/pocket-id-encryption-key";
-  };
+          nixiam.pocketId = {
+            enable = true;
+            publicUrl = "https://id.example.org";
+            encryptionKeyFile = "/run/secrets/pocket-id-encryption-key";
+          };
 
-  # Then, once, through the running pocket-id instance's own admin UI:
-  # point its LDAP sync at ldap://127.0.0.1:389 / the baseDn above, with a
-  # bind DN and password of your choosing. Not a step this flake can do
-  # for you — see "What this deliberately does not do".
+          nixiam.posix = {
+            enable = true;
+            domain = "example.org";
+            identities.example-service.uid = 3000;
+            groups.shared-readers.gid = 3100;
+            deviceGroups.video = 401;
+          };
 
-  # Synthetic shape example only. A real POSIX registry belongs in the
-  # consumer's private infrastructure repository.
-  nixiam.posix = {
-    enable = true;
-    domain = "example.org";       # shared NFSv4-idmapd domain; see the module's own header
-    identities.exampleService.uid = 3000;  # invented fixture value
-  };
+          nixiam.users.example-user = {
+            posixIdentity = "example-service";
+            displayName = "Example User";
+            email = "example-user@example.org";
+            groups = [ "admins" ];
+          };
 
-  # config.nixiam.posix.identities.exampleService.uid -> 3000
-  # config.nixiam.posix.podSecurity.exampleService.pod.runAsUser -> 3000
-  # ...derived from the exact same declaration, so the two can never drift apart.
-
-  # The human identity registry -- independent of everything above; declares real people and
-  # projects them into the lldap directory running above.
-  nixiam.users.jane = {
-    posixIdentity = null;              # SSO-only: no shell, no POSIX uid at all
-    groups = [ "admins" ];
-    displayName = "Jane Doe";
-    email = "jane@example.org";
-  };
-
-  # The mechanism that actually reads nixiam.users and converges lldap to it -- a systemd timer,
-  # independent of nixiam.lldap running on THIS host (it can point at a remote one via apiUrl).
-  nixiam.lldapReconcile = {
-    enable = true;
-    credentialFile = "/run/secrets/lldap-reconcile-admin"; # NEVER a Nix store path -- asserted
+          nixiam.lldapReconcile = {
+            enable = true;
+            credentialFile = "/run/secrets/lldap-reconcile-admin";
+          };
+        })
+      ];
+    };
   };
 }
 ```
 
-A host that wants ONLY the POSIX uid/gid registry — no LDAP directory, no
-OIDC/SSO provider, nothing that runs — imports `nixiam.nixosModules.posix`
-alone; see [`examples/posix-registry/configuration.nix`](examples/posix-registry/configuration.nix)
-for the full worked version `checks/default.nix`'s `posix-purity` group
-runs against. `examples/users-registry/configuration.nix` is the
-equivalent worked example for `users.nix` + `posix.nix` together — a human
-WITH a POSIX identity, one WITHOUT, and one declared but disabled without
-being deleted from the file.
+Notes on the example:
 
-## Two backends proven, one offered as-is (for `posix.nix`)
+- The directory's three secret paths have no defaults; `domain` supplies the defaults for
+  `baseDn` and `adminEmail`.
+- `pocket-id`'s LDAP-sync wiring (bind DN, bind password, search base and filter, attribute
+  mapping) is configured through `pocket-id`'s own admin UI/API and stored encrypted in its own
+  database. No option in this repository configures it.
+- Importing `nixiam.nixosModules.packages` additionally installs the baseline packages into
+  `environment.systemPackages`; that module has no `enable` option.
+- Composing `nixiam.nixosModules."posix-applied"` adds `nixiam.posix.governs`, which names the
+  registry entries whose numbers this host's `users.users`/`users.groups` must match.
 
-`nixosModules.posix`, `systemManagerModules.posix`, and
-`darwinModules.posix` all point at the exact same file, unchanged —
-possible because the module only ever touches `options`/`config.assertions`,
-primitives every module system built on `lib.evalModules` shares, and
-never `pkgs`, `systemd`, or any NixOS-only integration. `checks/default.nix`'s
-`backend-parity` group proves this for NixOS and system-manager: the same
-fixtures (a valid registry, a missing domain, a uid collision, a gid
-collision) evaluated through both `nixpkgs/nixos/lib/eval-config.nix` and
-system-manager's own `makeSystemConfig`, asserting each one fails — or
-builds — identically on both. The `darwinModules` alias is offered on the
-strength of the same reasoning but is **not yet backed by a check** — no
-`nix-darwin` input exists in this repo's own CI. See
-`experiments/README.md` #008.
+Vaultwarden, with `pocket-id` as an optional SSO front door:
 
-`lldap.nix`/`pocket-id.nix` have NO such parity claim — see "What this
-deliberately does not do" above.
+```nix
+{
+  imports = [ inputs.nixiam.nixosModules.vaultwarden ];
 
-### Outputs by backend (from `flake.nix`)
-
-| Module | `nixosModules` | `systemManagerModules` | `darwinModules` | Notes |
-|---|---|---|---|---|
-| `lldap` | ✓ | — | — | service (systemd unit); NixOS-only |
-| `pocket-id` | ✓ | — | — | service (systemd unit); NixOS-only |
-| `vaultwarden` | ✓ | — | — | service (systemd unit); NixOS-only |
-| `posix` (+ `default` alias on non-NixOS) | ✓ | ✓ | ✓ | pure data — the only module exported everywhere |
-| `posix-applied` | ✓ | — | — | NixOS-only guard: compares the registry against `config.users.users` |
-| `users` | ✓ | — | — | pure data, but NixOS-only export: its only consumer (`lldap-reconcile`) is NixOS-only |
-| `lldap-reconcile` | ✓ | — | — | systemd timer mechanism; NixOS-only |
-| `packages` | ✓ (`packages.nixos.nix`) | ✓ (`packages.arch.nix`) | — | one baseline entry, mapped per backend (`bitwarden` → `bitwarden-desktop` on NixOS) |
-
-`checks` and `formatter` are additionally exposed per supported system (`x86_64-linux`,
-`aarch64-linux`).
-
-## Status
-
-**Status: alpha.** All modules are extracted, wired into `flake.nix`, and checked in CI —
-see [Verifying](#verifying) below. The lldap and pocket-id modules have also been exercised
-by an external consumer (evaluation evidence only — no automated login round trip exists).
-
-Roadmap — each item is already named as a non-goal under
-["What this deliberately does not do"](#what-this-deliberately-does-not-do) above:
-
-- A real `nixosTest` starting lldap / pocket-id and performing an OIDC round trip.
-- `darwinModules.posix` proven against a real nix-darwin evaluation (offered as-is on the
-  same purity reasoning as `systemManagerModules.posix`; no nix-darwin input in CI).
-- The `groups`/`reconcile` half exercised against a real reconciler (`checks/` proves the
-  registry's shape; not reconciler behavior).
-
-## Options reference
-
-`nixiam.lldap.*` (`modules/lldap.nix`):
-
-- `enable`, `package` (a pinning caveat re: SQLite schema versioning lives
-  on this option's own description).
-- `domain` — convenience default source for `baseDn`/`adminEmail`; leave
-  unset and set those two explicitly if your deployment doesn't mirror a
-  single domain.
-- `baseDn`, `adminUser` (default `"admin"`), `adminEmail`.
-- `ldapHost`/`ldapPort` (default `127.0.0.1:389`), `httpHost`/`httpPort`
-  (default `127.0.0.1:17170`) — both loopback by default; front with your
-  own reverse proxy/tunnel for anything wider.
-- `exposeOnInterfaces` — firewall-side interface allowlist for `ldapPort`,
-  checked (advisory, never fatal) against live interfaces at boot.
-- `jwtSecretFile`, `adminPasswordFile`, `keySeedEnvFile` — no defaults;
-  see `keySeedEnvFile`'s own description for why rotating it is
-  effectively a full password reset for every user.
-- `uid`/`gid` — `null` (auto-allocate) by default; pin to match an
-  existing data directory's owner. See the option description for the
-  real DynamicUser-vs-tmpfiles-ordering failure this exists to prevent.
-- `databaseUrl`, `stateDir`, `stateDirIsBindMount`, `dependsOnUnits`.
-
-`nixiam.pocketId.*` (`modules/pocket-id.nix`):
-
-- `enable`, `package`.
-- `publicUrl` — no default (see the option description for why a silently
-  wrong default here is worse than a required value).
-- `trustProxy` (default `true`), `httpHost` (default `127.0.0.1`),
-  `httpPort` (default `1411`, mirroring pocket-id's own upstream
-  convention).
-- `dataDir` (default `/var/lib/pocket-id`) — also the path a real v1→v2
-  upgrade self-heal step reads/writes; see the option's own description
-  for the exact failure it avoids (a v2 binary silently creating a fresh,
-  empty database against a pre-existing v1 layout).
-- `encryptionKeyFile` — no default; see "What this deliberately does not
-  do" for what this key actually protects.
-- `uid`/`gid` — `null` (auto-allocate) by default; pin whenever `dataDir`
-  is persisted independently of the host's own NixOS generation history
-  (a separate data disk, a restored snapshot). See the option description
-  for why this is a different failure than `lldap.nix`'s own `uid` note,
-  even though the fix (pin a number) looks the same.
-
-`nixiam.posix.*` (`modules/posix.nix` entrypoint plus `modules/posix/identities.nix`,
-`modules/posix/groups.nix`, `modules/posix/podsecurity.nix`):
-
-- `enable`.
-- `domain` — the identity domain shared by every NFSv4-idmapd-touching
-  host in this registry. Required (non-empty) whenever `enable` is true; see
-  ["The `domain` failure"](#the-domain-failure-posixnix-exists-to-prevent)
-  above for the specific, measured `llistxattr`/`statx` slowdown a
-  mismatched value silently causes.
-- `identities.<name>` — the registry itself: `uid` (required, no
-  default), `gid` (default `null` — a User Private Group equal to `uid`),
-  `variant` (`"native"` or `"puid"`, for images that drop privilege
-  themselves via `PUID`/`PGID`), `netBind`, `roRootfs`, `reconcile`
-  (default `true` — whether an external reconciler is allowed to chown
-  this identity's data at all). Every field's own description covers a
-  specific, real failure mode it exists to prevent — read them before
-  guessing at a value.
-- `groups.<name>` — groups shared BETWEEN identities or hosts,
-  independent of any one identity's own primary group. Each entry has a
-  required `gid` and optional reason-bearing `encountered` string. The
-  latter is for externally fixed groups such as a distro's `users(100)`;
-  without it the gid must remain inside `identityRange`.
-- `podSecurity.<name>` — read-only, entirely derived from `identities`:
-  the Kubernetes `securityContext`, split into `pod`/`container`/`env` to
-  match how Kubernetes itself splits one across those three places.
-  Consume it from whatever module renders the actual manifest; there is
-  no separate place to declare a pod's `runAsUser` by hand, and that
-  absence is the whole point.
-
-Collision assertions fire whenever `nixiam.posix.enable` is true: no two
-identities may share a uid, and no two declarations across identities,
-shared groups, and device groups may claim the same resolved gid. An
-`encountered` exception changes range policy only; it never bypasses
-collision detection.
-
-`nixiam.users.*` (`modules/users.nix`):
-
-- `<name>.enable` (default `true`) — whether the reconciler may create this
-  person and converge their memberships; `false` reports them as drift
-  instead of removing them, unless paired with `acknowledgeRemoval`.
-- `<name>.posixIdentity` — name into `nixiam.posix.identities`, or `null`
-  (default) for a pure SSO-only human with no POSIX/local-account
-  correspondence. Asserted to resolve whenever set AND `nixiam.posix` is
-  actually imported; silent otherwise, so this module is adoptable before
-  `posix.nix` is wired up on a given host.
-- `<name>.groups` (default `[ ]`) — lldap group membership by display
-  name, additive only.
-- `<name>.displayName`, `<name>.email` — no defaults; see each option's own
-  description for why inventing one would be worse than requiring it.
-- `<name>.acknowledgeRemoval` — a written reason (no default), the ONE
-  opt-in path to an actual deletion, only effective when `enable = false`.
-  Asserted against being set together with `enable = true` (a
-  contradiction: create-and-keep vs. delete cannot both be the intent).
-
-`nixiam.lldapReconcile.*` (`modules/lldap-reconcile.nix`):
-
-- `enable`, `apiUrl` (default `http://127.0.0.1:17170`, matching
-  `nixiam.lldap`'s own defaults for co-located use), `adminUsername`
-  (default `"admin"`).
-- `credentialFile` — no default; asserted to never resolve inside the Nix
-  store. Re-read fresh every reconcile run to mint a short-lived bearer
-  token — there is no long-lived API key to cache instead.
-- `dependsOnUnits`, `onBootSec` (default `5min`), `interval` (default
-  `30min`).
-
-## Repository layout
-
-```
-nixiam/
-  flake.nix                            # nixosModules.{lldap,pocket-id,vaultwarden,posix,users,lldap-reconcile}; systemManagerModules/darwinModules.posix
-  modules/
-    lldap.nix
-    pocket-id.nix
-    vaultwarden.nix                    # password vault; optional pocket-id SSO front door
-    posix.nix                          # entrypoint: enable/domain + cross-table assertions; imports posix/*.nix
-    posix/
-      identities.nix                   # identities + identityRange
-      groups.nix                       # groups + deviceGroups + deviceGroupRange + allGroups
-      podsecurity.nix                  # podSecurity (generated securityContext)
-    users.nix                          # the human identity registry -- pure data
-    lldap-reconcile.nix                # the mechanism: reads users.nix, converges a running lldap
-  checks/
-    default.nix                        # modules-evaluate (all six composed); eval-tests (posix-purity, module, podSecurity, backend-parity, example, users-registry, lldap-reconcile)
-  examples/
-    host/                              # lldap + pocket-id composed together
-    posix-registry/                    # posix alone -- the registry-only fixture the purity/backend-parity checks run against
-    users-registry/                    # users + posix together -- the posixIdentity cross-reference worked example
-  experiments/
-    mock-lldap.py                      # local stand-in for lldap's HTTP API -- never a live lldap
-    lldap-reconcile-harness.nix        # builds the real nixiam-lldap-reconcile script against it
-    run-lldap-reconcile-proof.sh       # idempotency + deletion-refusal, actually executed
-  studies/
+  nixiam.vaultwarden = {
+    enable = true;
+    publicUrl = "https://vault.example.org";
+    environmentFile = "/run/secrets/vaultwarden-env";
+    sso = {
+      enable = true;
+      authority = "https://id.example.org";
+    };
+  };
+}
 ```
 
-## Verifying
+A system-manager or nix-darwin host that needs only the POSIX registry:
 
-Evaluation only — this repo ships no daemon to build, and no VM test yet:
+```nix
+{
+  imports = [ inputs.nixiam.systemManagerModules.posix ];
+  # or: imports = [ inputs.nixiam.darwinModules.posix ];
 
+  nixiam.posix = {
+    enable = true;
+    domain = "example.org";
+    identities.example-service.uid = 3000;
+  };
+}
 ```
+
+## Relation to sibling `nix*` repositories
+
+- This flake takes `nixpkgs` (`nixos-unstable`) and `system-manager`
+  (`github:numtide/system-manager`, with `nixpkgs` following this flake's `nixpkgs`) as inputs.
+  `system-manager` is used by `checks` only, for the NixOS-versus-system-manager parity tests.
+- `nixlxc` and `nixstorage` list this repository as a flake input.
+- `modules/packages.arch.nix` publishes the baseline as `nixarch.packages.pacman` and
+  `nixarch.packages.aur`, so that backend is meant to be composed with the `nixarch` module that
+  declares those options.
+- The module comments in `modules/posix/groups.nix` and `modules/posix-applied.nix` describe
+  `nixstorage`'s reconciler and `nixmail`'s stalwart module as consumers of the registry (the
+  reconciler acts on the registry's uids; the stalwart module resolves group names through
+  `nixiam.posix.allGroups`).
+
+## Options
+
+### `nixiam.lldap` (`modules/lldap.nix`, `modules/lldap/{identity,network,server}.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.lldap.enable` | bool | `false` | Enable the lldap LDAP directory service. |
+| `nixiam.lldap.package` | package | `pkgs.lldap` | lldap package; pin it to the version that last wrote an existing database. |
+| `nixiam.lldap.domain` | null or str | `null` | Convenience source for `baseDn` and `adminEmail`. |
+| `nixiam.lldap.baseDn` | str | derived from `domain` as `dc=` components; evaluation fails if `domain` is `null` | LDAP base DN. |
+| `nixiam.lldap.adminUser` | str | `"admin"` | Username component of lldap's admin account. |
+| `nixiam.lldap.adminEmail` | str | `"admin@<domain>"`; evaluation fails if `domain` is `null` | Email recorded for the admin account. |
+| `nixiam.lldap.ldapHost` | str | `"127.0.0.1"` | Address the LDAP listener binds. |
+| `nixiam.lldap.ldapPort` | port | `389` | LDAP listen port. |
+| `nixiam.lldap.httpHost` | str | `"127.0.0.1"` | Address the admin UI and REST API bind. |
+| `nixiam.lldap.httpPort` | port | `17170` | Admin UI and REST API port. |
+| `nixiam.lldap.exposeOnInterfaces` | list of str | `[ ]` | Interfaces on which the firewall opens `ldapPort`; checked at boot. |
+| `nixiam.lldap.jwtSecretFile` | path | none (required) | File holding the JWT signing secret. |
+| `nixiam.lldap.adminPasswordFile` | path | none (required) | File holding the admin password, read at first start. |
+| `nixiam.lldap.keySeedEnvFile` | path | none (required) | EnvironmentFile containing `LLDAP_KEY_SEED=<seed>`. |
+| `nixiam.lldap.uid` | null or int | `null` | Fixed uid for the static lldap user. |
+| `nixiam.lldap.gid` | null or int | `null` | Fixed gid for the static lldap group. |
+| `nixiam.lldap.databaseUrl` | str | `"sqlite:///var/lib/lldap/users.db?mode=rwc"` | lldap database connection string. |
+| `nixiam.lldap.stateDir` | path | `"/var/lib/lldap"` | Directory for the database and other state. |
+| `nixiam.lldap.stateDirIsBindMount` | bool | `false` | Treat `stateDir` as a pre-existing bind mount rather than a directory systemd creates. |
+| `nixiam.lldap.dependsOnUnits` | list of str | `[ ]` | Units added to the service's `after` and `requires`. |
+
+### `nixiam.pocketId` (`modules/pocket-id.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.pocketId.enable` | bool | `false` | Enable the pocket-id OIDC/SSO provider. |
+| `nixiam.pocketId.package` | package | `pkgs.pocket-id` | pocket-id package. |
+| `nixiam.pocketId.publicUrl` | str | none (required) | Externally visible URL; also the OIDC issuer identifier. |
+| `nixiam.pocketId.trustProxy` | bool | `true` | Whether pocket-id trusts a reverse proxy in front of it. |
+| `nixiam.pocketId.httpHost` | str | `"127.0.0.1"` | Address the HTTP listener binds. |
+| `nixiam.pocketId.httpPort` | port | `1411` | HTTP listen port. |
+| `nixiam.pocketId.dataDir` | path | `"/var/lib/pocket-id"` | Directory for the database and other state. |
+| `nixiam.pocketId.encryptionKeyFile` | path | none (required) | File holding `ENCRYPTION_KEY`, the key protecting stored secrets. |
+| `nixiam.pocketId.uid` | null or int | `null` | Fixed uid for the pocket-id system user. |
+| `nixiam.pocketId.gid` | null or int | `null` | Fixed gid for the pocket-id system group. |
+
+The module also installs an `ExecStartPre` step that moves a legacy v1 database
+(`<dataDir>/pocket-id.db`) to the v2 path (`<dataDir>/data/pocket-id.db`) when, and only when,
+the v2 file does not already exist.
+
+### `nixiam.vaultwarden` (`modules/vaultwarden.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.vaultwarden.enable` | bool | `false` | Enable the vaultwarden password vault. |
+| `nixiam.vaultwarden.package` | package | `pkgs.vaultwarden` | vaultwarden package. |
+| `nixiam.vaultwarden.publicUrl` | str | none (required) | Externally visible URL (`DOMAIN`). |
+| `nixiam.vaultwarden.listenAddress` | str | `"127.0.0.1"` | Address the HTTP listener binds (`ROCKET_ADDRESS`). |
+| `nixiam.vaultwarden.listenPort` | port | `8222` | HTTP listen port (`ROCKET_PORT`). |
+| `nixiam.vaultwarden.dbBackend` | enum: `"sqlite"`, `"mysql"`, `"postgresql"` | `"sqlite"` | Database backend. |
+| `nixiam.vaultwarden.environmentFile` | path | none (required) | `KEY=VALUE` EnvironmentFile, at minimum holding `ADMIN_TOKEN`. |
+| `nixiam.vaultwarden.sso.enable` | bool | `false` | Enable SSO login through pocket-id, alongside the master password. |
+| `nixiam.vaultwarden.sso.authority` | str | none (required when `sso.enable` is true) | Pocket-id OIDC issuer URL (`SSO_AUTHORITY`). |
+| `nixiam.vaultwarden.sso.onlySso` | bool | `false` | Disable the master-password login path (`SSO_ONLY`). |
+| `nixiam.vaultwarden.sso.signupsMatchEmail` | bool | `true` | Match an SSO-provisioned account to an existing local account by email. |
+| `nixiam.vaultwarden.signupsAllowed` | bool | value of `nixiam.vaultwarden.sso.enable` | Allow local account signups (`SIGNUPS_ALLOWED`). |
+| `nixiam.vaultwarden.allowPasswordHints` | bool | `false` | Allow password hints (`PASSWORD_HINTS_ALLOWED` and `SHOW_PASSWORD_HINT`). |
+| `nixiam.vaultwarden.webVaultEnabled` | bool | `true` | Serve the web vault (`WEB_VAULT_ENABLED`). |
+| `nixiam.vaultwarden.ipHeader` | null or str | `null` | Header carrying the client address (`IP_HEADER`); upstream default otherwise. |
+| `nixiam.vaultwarden.uid` | null or int | `null` | Fixed uid for the vaultwarden system user. |
+| `nixiam.vaultwarden.gid` | null or int | `null` | Fixed gid for the vaultwarden system group. |
+
+### `nixiam.posix` (`modules/posix.nix`, `modules/posix/{identities,groups,podsecurity}.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.posix.enable` | bool | `false` | Enable the POSIX identity registry. |
+| `nixiam.posix.domain` | str | `""` | Shared identity domain; must be non-empty when `enable` is true. |
+| `nixiam.posix.identities` | attrs of submodule | `{ }` | Per-identity uid/gid table. |
+| `nixiam.posix.identityRange` | submodule | `{ lower = 3000; upper = 3999; }` | Band that chosen identity numbers must fall inside. |
+| `nixiam.posix.identityRange.lower` | positive int | `3000` | Lower bound of the identity band. |
+| `nixiam.posix.identityRange.upper` | positive int | `3999` | Upper bound of the identity band. |
+| `nixiam.posix.groups` | attrs of submodule | `{ }` | Cross-host shared groups, independent of any one identity. |
+| `nixiam.posix.deviceGroups` | attrs of int | `{ }` | Platform-named device/session/admin groups, in a low band. |
+| `nixiam.posix.deviceGroupRange` | submodule | `{ lower = 400; upper = 499; }` | Band that `deviceGroups` numbers must fall inside. |
+| `nixiam.posix.deviceGroupRange.lower` | positive int | `400` | Lower bound of the device-group band. |
+| `nixiam.posix.deviceGroupRange.upper` | positive int | `499` | Upper bound of the device-group band. |
+| `nixiam.posix.allGroups` | attrs of int, read-only | `deviceGroups // mapAttrs (_: g: g.gid) groups` | Every declared group name mapped to its gid. |
+| `nixiam.posix.podSecurity` | attrs of submodule, read-only | derived from `identities` | Generated Kubernetes `securityContext` per identity. |
+
+`identities.<name>`:
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.posix.identities.<name>.uid` | int | none (required) | Authoritative uid for the identity. |
+| `nixiam.posix.identities.<name>.encountered` | null or str | `null` | Reason the number was encountered rather than chosen; exempts the identity from `identityRange`. |
+| `nixiam.posix.identities.<name>.gid` | null or int | `null` | Primary gid; `null` means a User Private Group equal to `uid`. |
+| `nixiam.posix.identities.<name>.variant` | enum: `"native"`, `"puid"` | `"native"` | How the image reaches its running uid. |
+| `nixiam.posix.identities.<name>.netBind` | bool | `false` | Grant `CAP_NET_BIND_SERVICE` in the generated native `securityContext`. |
+| `nixiam.posix.identities.<name>.roRootfs` | bool | `false` | Set `readOnlyRootFilesystem` in the generated native `securityContext`. |
+| `nixiam.posix.identities.<name>.reconcile` | bool | `true` | Whether an external reconciler may apply ownership for this identity. |
+
+`groups.<name>`:
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.posix.groups.<name>.gid` | int | none (required) | Authoritative gid for the shared group. |
+| `nixiam.posix.groups.<name>.encountered` | null or str | `null` | Reason the gid was encountered rather than chosen; exempts the group from `identityRange`. |
+
+`podSecurity.<name>`:
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.posix.podSecurity.<name>.pod` | attrs | derived | Fields for the Pod's `spec.securityContext`. |
+| `nixiam.posix.podSecurity.<name>.container` | attrs | derived | Fields for the container's `securityContext`. |
+| `nixiam.posix.podSecurity.<name>.env` | attrs of str | derived | Extra environment variables (`PUID`/`PGID` for `"puid"`; empty for `"native"`). |
+
+When `nixiam.posix.enable` is true, assertions fail the build if `domain` is empty, if two
+identities share a uid, if one gid is claimed by more than one declaration across `identities`,
+`groups` and `deviceGroups` (after User Private Group resolution), or if a chosen number falls
+outside `identityRange` or `deviceGroupRange` without an `encountered` reason. An `encountered`
+reason changes range policy only; it does not bypass collision detection.
+
+For the `"native"` variant, `podSecurity` sets `runAsNonRoot`, `runAsUser`, `runAsGroup`,
+`fsGroup`, `seccompProfile.type = "RuntimeDefault"`, `allowPrivilegeEscalation = false`,
+`capabilities.drop = [ "ALL" ]`, and optionally `readOnlyRootFilesystem` and
+`capabilities.add = [ "NET_BIND_SERVICE" ]`. For `"puid"`, it sets only `pod.fsGroup`,
+`container.allowPrivilegeEscalation = false`, and the `PUID`/`PGID` environment variables, so the
+entrypoint can start as root and drop privilege itself.
+
+### `nixiam.posix.governs` (`modules/posix-applied.nix`, `nixosModules."posix-applied"`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.posix.governs` | list of str | `[ ]` | Registry names whose numbers this host's accounts and groups must match. |
+
+With this module composed, a name listed in `governs` that has no registry entry and system
+account pair fails the build; a uid or gid mismatch between the registry and
+`users.users`/`users.groups` fails the build; a registry name that matches a local account but is
+not listed in `governs` produces a warning. The module is inert until a name is listed.
+
+### `nixiam.users` and `nixiam.lldapGroups` (`modules/users.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.users` | attrs of submodule | `{ }` | Human identity registry, keyed by lldap username. |
+| `nixiam.lldapGroups` | attrs of submodule | `{ }` | Groups that must exist in the directory even with no members. |
+| `nixiam.lldapGroups.<name>.purpose` | null or str | `null` | Operator note describing what the group is for. |
+
+`nixiam.users.<name>`:
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.users.<name>.enable` | bool | `true` | Whether the reconciler may create and converge this entry. |
+| `nixiam.users.<name>.posixIdentity` | null or str | `null` | Name into `nixiam.posix.identities`, or `null` for an SSO-only identity. |
+| `nixiam.users.<name>.kind` | enum: `"person"`, `"mailbox"` | `"person"` | Whether the entry is a human who logs in or a mailbox address. |
+| `nixiam.users.<name>.groups` | list of str | `[ ]` | lldap group membership by display name; additive only. |
+| `nixiam.users.<name>.displayName` | str | none (required) | lldap display name. |
+| `nixiam.users.<name>.email` | str | none (required) | lldap email address. |
+| `nixiam.users.<name>.acknowledgeRemoval` | null or str | `null` | Written reason authorising deletion, effective only when `enable` is `false`. |
+
+A `posixIdentity` that does not resolve is a build failure only when `nixiam.posix` is imported
+into the same configuration; without that module the reference is a silent no-op. Setting
+`acknowledgeRemoval` while `enable` is `true` is a build failure.
+
+### `nixiam.lldapReconcile` (`modules/lldap-reconcile.nix`, `modules/lldap-reconcile/{credential,schedule}.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.lldapReconcile.enable` | bool | `false` | Enable the lldap reconciler service and timer. |
+| `nixiam.lldapReconcile.apiUrl` | str | `"http://127.0.0.1:17170"` | Base URL of lldap's HTTP API. |
+| `nixiam.lldapReconcile.adminUsername` | str | `"admin"` | lldap account whose password `credentialFile` holds. |
+| `nixiam.lldapReconcile.credentialFile` | path | none (required) | File holding the admin password; must not resolve inside the Nix store. |
+| `nixiam.lldapReconcile.dependsOnUnits` | list of str | `[ ]` | Units added to the reconciler's `after` and `requires`. |
+| `nixiam.lldapReconcile.onBootSec` | str | `"5min"` | Delay after boot before the first reconcile. |
+| `nixiam.lldapReconcile.interval` | str | `"30min"` | Interval between reconciles (`OnUnitActiveSec`). |
+
+The reconciler creates missing lldap users, missing groups and missing memberships. It never
+removes an undeclared user or membership; undeclared state is reported as a `WARN` line and a
+non-zero exit. The only deletion path is a user declared with `enable = false` and a set
+`acknowledgeRemoval`.
+
+### `nixiam.packages` (`modules/packages.nix`, used by both package backends)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.packages.baseline` | list of str | `[ "age" "bitwarden" "bitwarden-cli" "rbw" "sops" "sudo" ]` | Baseline package names before backend mapping. |
+| `nixiam.packages.archPackages` | list of str, read-only | `lib.unique baseline` | pacman package names. |
+| `nixiam.packages.aurPackages` | list of str, read-only | `[ ]` | AUR package names. |
+| `nixiam.packages.nixosPackages` | list of str, read-only | `lib.unique (map nixosNameFor baseline)` | nixpkgs attribute names. |
+
+`nixosNameFor` maps the baseline entry `bitwarden` to `bitwarden-desktop` for nixpkgs and leaves
+the other names unchanged. `modules/packages.nixos.nix` installs the resolvable names into
+`environment.systemPackages` and fails the build if any name is absent or throws when forced to
+its `drvPath` (for example, a rename placeholder or an insecure dependency).
+`modules/packages.arch.nix` writes `nixarch.packages.pacman` and `nixarch.packages.aur`.
+
+## Checks and tests
+
+All checks are evaluation-time. Nothing starts `lldap`, binds a port, performs an OIDC round
+trip, or runs the reconciler script. The two `checks.<system>` outputs are:
+
+- `modules-evaluate` composes every value of `nixosModules` together with
+  `examples/host/configuration.nix` in one NixOS evaluation and forces
+  `system.build.toplevel.drvPath`; it does not build the system. A type error, a failed
+  assertion or a missing required value fails it.
+- `eval-tests` runs the following groups and throws if any check fails:
+
+| Group | What it verifies |
+|---|---|
+| `posix-purity` | No file in the posix module (the entrypoint plus `modules/posix/*.nix`) binds a `pkgs` argument or, outside comments, contains `systemd.services` or `environment.systemPackages`; composing `nixosModules.posix` alone adds no units or packages relative to a bare system; three meta-tests prove the comparison catches a decoy module that does add them. |
+| `module` | A disabled registry and a valid enabled registry build; a missing `domain`, duplicate uids, gid collisions, a chosen group outside the band, and an encountered group that still collides all fail; an encountered group outside the band builds; `allGroups` projects the structured group to its gid; `posix-applied` accepts a matching group and rejects a mismatched one. |
+| `packages` | The default baseline builds on NixOS; an absent package and a present-but-throwing package both fail the build; `bitwarden` maps to `bitwarden-desktop` on NixOS and to `bitwarden` on Arch. |
+| `podSecurity` | A `"native"` identity pins `runAsUser` and drops all capabilities; a `"puid"` identity sets `PUID`/`PGID` and never pins `runAsUser`. |
+| `backend-parity` | The valid registry, missing domain, uid collision, gid collision, encountered group and out-of-band chosen group produce the same result through NixOS's `eval-config.nix` and system-manager's `makeSystemConfig`. |
+| `example` | `examples/posix-registry/configuration.nix` evaluates. |
+| `users-registry` | A disabled registry builds; a valid `posixIdentity` builds; a dangling `posixIdentity` fails when `nixiam.posix` is imported; the same unresolved reference builds when `nixiam.posix` is not imported; `enable = true` with `acknowledgeRemoval` fails; `examples/users-registry/configuration.nix` evaluates. |
+| `lldap-reconcile` | A disabled reconciler builds; a `credentialFile` inside `/nix/store` fails; one outside the store builds. |
+
+Run the checks locally with:
+
+```sh
 nix flake check
-# builds several check groups:
-#   modules-evaluate: lldap, pocket-id, posix, users, and lldap-reconcile
-#     composed into one NixOS system (examples/host -- posix/users/
-#     lldap-reconcile all ride along disabled or empty), every assertion
-#     evaluated, nothing started
-#   eval-tests: modules/posix.nix's own five groups (posix-purity, module,
-#     podSecurity, backend-parity, example) against examples/posix-registry,
-#     plus users-registry (modules/users.nix's posixIdentity assertion, in
-#     both directions, PLUS the silent-when-nixiam.posix-is-not-imported
-#     case) and lldap-reconcile (the credentialFile-outside-the-store
-#     assertion, in both directions)
+# both declared systems:
+nix flake check --all-systems
 ```
 
-None of the above starts lldap-reconcile's own systemd unit or runs its
-script against anything -- that is a runtime property of a shell script
-talking to an HTTP API, not something Nix evaluation can demonstrate on its
-own. That proof exists, and was actually executed, against a local mock of
-lldap's API (never a live lldap) in `experiments/` -- see
-["The human identity registry"](#the-human-identity-registry-and-the-line-that-makes-it-safe)
-above, `experiments/README.md` #012, and its write-up in `studies/README.md`.
+CI runs the `verify` job from `.ci/ccid.toml` and `.ci/jobs.json` on a runner labelled `linux`,
+using the `native` and `list` check selections, through `.forgejo/workflows/ci.yml` and
+`.ci/run-cached.sh`. The `eval` selection is also declared in `.ci/ccid.toml` but is not part of
+the `verify` job's selection.
 
-That is a real check rather than a smoke test: it forces the full NixOS
-evaluation, so a type error, a failed assertion, or a required value nobody
-supplied fails it. What it cannot tell you is whether lldap actually serves LDAP
-or whether an OIDC login completes — for that, see the live deployment noted
-under Status.
-
-To just list what the flake exposes:
-
-```
-nix eval .#nixosModules --apply "m: builtins.attrNames m"
-# => [ "lldap" "lldap-reconcile" "pocket-id" "posix" "users" ]
-```
-
-## Related projects
-
-Pairs most directly with
-[nixmail](https://github.com/corbet-nix/nixmail-corbet-ch) (a mail
-server's LDAP directory *client* config lives there, pointed at the
-directory this repo runs) and follows the same design conventions as
-[nixnet](https://github.com/corbet-nix/nixnet-corbet-ch) (module
-naming, secrets-as-`*File`-options, no hardcoded domain/hostname/IP
-anywhere in this repo).
-
-[nixstorage](https://github.com/corbet-nix/nixstorage-corbet-ch),
-[nixmail](https://github.com/corbet-nix/nixmail-corbet-ch), and
-[nixarch](https://github.com/corbet-nix/nixarch-corbet-ch) all read
-`nixiam.posix.*` (see ["Why posix folded back in"](#why-posix-folded-back-in)
-above for the exact paths) — never the reverse; this repo must never learn
-a dataset path, a mail user, or a device name.
-`posix.nix`'s own `flake.nix` shape (the same file exported as
-`nixosModules`/`systemManagerModules`/`darwinModules`) and testing discipline
-(`posix-purity`-style mechanical enforcement, backend-parity checks) follow
-the same pattern [nixhost](https://github.com/corbet-nix/nixhost-corbet-ch),
-the sibling pure-data namespace root, uses for the identical three-backend
-shape.
+`experiments/` contains runtime-only material that `nix flake check` does not run: a local mock
+of lldap's HTTP API (`mock-lldap.py`), a harness that builds the real reconciler script against
+it (`lldap-reconcile-harness.nix`), and a script that exercises idempotency and deletion refusal
+(`run-lldap-reconcile-proof.sh`). `experiments/README.md` and `studies/README.md` describe those
+experiments.
 
 ## Licence
 
