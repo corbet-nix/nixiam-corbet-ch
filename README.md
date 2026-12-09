@@ -461,6 +461,12 @@ it (`lldap-reconcile-harness.nix`), and a script that exercises idempotency and 
 (`run-lldap-reconcile-proof.sh`). `experiments/README.md` and `studies/README.md` describe those
 experiments.
 
+## Design direction
+
+Design decisions for the system this repository is part of.
+
+- Applications are chosen for SSO and native S3 support.
+
 ## Licence
 
 Outbound licence is `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE`; every source file carries `SPDX-License-Identifier: MIT OR Apache-2.0`.
