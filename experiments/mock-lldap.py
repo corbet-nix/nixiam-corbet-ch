@@ -182,12 +182,12 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 def main():
-    srv = Server(("127.0.0.1", 0), Handler)
-    port = srv.server_address[1]
+    httpd = Server(("127.0.0.1", 0), Handler)
+    port = httpd.server_address[1]
     # The one line the harness script parses -- printed and flushed before serving, so a caller
     # reading this process's stdout line-by-line can proceed the instant the port is known.
     print(f"MOCK_LLDAP_PORT={port}", flush=True)
-    srv.serve_forever()
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":
