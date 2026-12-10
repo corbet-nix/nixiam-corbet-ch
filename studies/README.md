@@ -14,7 +14,7 @@ it starts no daemon, binds no port, and performs no OIDC round trip.
 Nothing stronger than pure evaluation has been run *inside this repo's
 own test matrix*, with the one exception below.
 
-## `nixiam-lldap-reconcile` idempotency and deletion-refusal, actually executed (2026-07-30)
+## `nixiam-lldap-reconcile` idempotency and deletion-refusal, actually executed
 
 Closes [experiment 012](../experiments/README.md#012--lldap-reconcile-idempotency--deletion-refusal-executed-against-a-local-mock).
 `modules/lldap-reconcile.nix`'s own header makes two claims about its generated script that pure

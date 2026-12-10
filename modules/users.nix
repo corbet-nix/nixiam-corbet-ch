@@ -227,7 +227,7 @@ let
       acknowledgeRemoval = mkOption {
         type = types.nullOr types.str;
         default = null;
-        example = "Offboarded 2026-08-01; access already revoked upstream by IT.";
+        example = "Offboarded; access already revoked upstream by IT.";
         description = ''
           A written reason to let `lldap-reconcile.nix`'s mechanism DELETE
           this person's lldap account -- and every group membership that

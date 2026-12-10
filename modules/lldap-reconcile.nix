@@ -55,7 +55,7 @@
 # lldap exposes ONE stable API surface for everything this module does: a plain REST login
 # endpoint that mints a short-lived bearer token, and a GraphQL endpoint behind it for everything
 # else. Both read directly from lldap's own upstream repository (github.com/lldap/lldap),
-# checked 2026-07-30:
+# checked against upstream:
 #
 #   - `schema.graphql` (repo root) — the full GraphQL schema. Confirms every mutation and query
 #     this module calls: `createUser(user: CreateUserInput!): User!`, `createGroup(name: String!):
