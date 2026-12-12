@@ -18,7 +18,7 @@ one `nixiam.*` option namespace:
 - a declarative human identity registry (`users`) and a timer-driven reconciler
   (`lldap-reconcile`) that projects it into a running `lldap` directory;
 - a baseline package policy (`packages`) for the tools used around this infrastructure.
-- the OpenBao server, pinned at a release newer than nixpkgs carries (`packages.<system>.openbao`).
+- the OpenBao server and `bao`, the upstream release fetched by version and checksum (`packages.<system>.openbao`).
 
 The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
 no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
@@ -61,7 +61,7 @@ nixiam/
     packages.nixos.nix           # NixOS backend
     packages.arch.nix            # system-manager/Arch backend
   pkgs/
-    openbao/                     # package.nix + ui.nix: the OpenBao server pin
+    openbao/                     # package.nix: the OpenBao upstream release, fetched by version and checksum
   checks/
     default.nix                  # modules-evaluate and eval-tests
     fixtures.nix                 # shared fixtures
@@ -102,7 +102,7 @@ nixiam/
 | `systemManagerModules.packages` | `modules/packages.arch.nix` |
 | `darwinModules.posix` | `modules/posix.nix` |
 | `darwinModules.default` | `modules/posix.nix` |
-| `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and its web UI, a local pin newer than nixpkgs' package |
+| `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and `bao`, the upstream release (static, web UI inside), fetched by version and checksum; nothing is compiled |
 | `checks.<system>.modules-evaluate` | full NixOS evaluation of every exported module |
 | `checks.<system>.eval-tests` | evaluation-time test groups |
 | `formatter.<system>` | `nixfmt-rfc-style` |

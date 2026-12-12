@@ -90,8 +90,9 @@
       systemManagerModules.packages = ./modules/packages.arch.nix;
       nixosModules.packages = ./modules/packages.nixos.nix;
 
-      # The OpenBao server at the release this family runs (a local pin of nixpkgs' package, with
-      # the web UI), for the services that take a package: `services.openbao.package`.
+      # The OpenBao server and `bao` at the release this family runs: the upstream release, fetched by
+      # version and checksum (the web UI is inside it), for the services that take a package:
+      # `services.openbao.package`.
       packages = forAllSystems (system: {
         openbao = (pkgsFor system).callPackage ./pkgs/openbao/package.nix { };
       });
