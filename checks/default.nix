@@ -153,4 +153,5 @@ let
 in
 {
   inherit modules-evaluate eval-tests;
+  cert-expiry = import ./cert-expiry.nix { inherit pkgs lib; };
 }

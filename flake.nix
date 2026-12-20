@@ -97,6 +97,8 @@
         openbao = (pkgsFor system).callPackage ./pkgs/openbao/package.nix { };
       });
 
+      lib.certExpiry = import ./lib/cert-expiry.nix;
+
       checks = forAllSystems (
         system:
         import ./checks {
