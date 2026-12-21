@@ -18,7 +18,8 @@ one `nixiam.*` option namespace:
 - a declarative human identity registry (`users`) and a timer-driven reconciler
   (`lldap-reconcile`) that projects it into a running `lldap` directory;
 - a baseline package policy (`packages`) for the tools used around this infrastructure.
-- the OpenBao server and `bao`, the upstream release fetched by version and checksum (`packages.<system>.openbao`).
+- the OpenBao server and `bao`, the upstream release fetched by version and checksum (`packages.<system>.openbao`);
+- the static declarative LLDAP applier (`lldapdecl`), fetched by version and checksum from `corbet-infra/chqu` (`packages.x86_64-linux.lldapdecl`).
 
 The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
 no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
@@ -62,6 +63,7 @@ nixiam/
     packages.arch.nix            # system-manager/Arch backend
   pkgs/
     openbao/                     # package.nix: the OpenBao upstream release, fetched by version and checksum
+    lldapdecl/                   # package.nix: the declarative LLDAP applier from corbet-infra/chqu, static musl binary fetched by version and checksum
   checks/
     default.nix                  # modules-evaluate and eval-tests
     fixtures.nix                 # shared fixtures
@@ -103,6 +105,7 @@ nixiam/
 | `darwinModules.posix` | `modules/posix.nix` |
 | `darwinModules.default` | `modules/posix.nix` |
 | `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and `bao`, the upstream release (static, web UI inside), fetched by version and checksum; nothing is compiled |
+| `packages.x86_64-linux.lldapdecl` | `pkgs/lldapdecl/`: the declarative LLDAP applier from `corbet-infra/chqu`, static musl binary fetched by version and checksum; nothing is compiled |
 | `checks.<system>.modules-evaluate` | full NixOS evaluation of every exported module |
 | `checks.<system>.eval-tests` | evaluation-time test groups |
 | `formatter.<system>` | `nixfmt-rfc-style` |

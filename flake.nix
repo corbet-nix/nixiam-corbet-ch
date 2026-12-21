@@ -90,12 +90,19 @@
       systemManagerModules.packages = ./modules/packages.arch.nix;
       nixosModules.packages = ./modules/packages.nixos.nix;
 
-      # The OpenBao server and `bao` at the release this family runs: the upstream release, fetched by
-      # version and checksum (the web UI is inside it), for the services that take a package:
-      # `services.openbao.package`.
-      packages = forAllSystems (system: {
-        openbao = (pkgsFor system).callPackage ./pkgs/openbao/package.nix { };
-      });
+      # Prebuilt binaries deployed by this family, fetched by version and checksum (nothing is
+      # compiled here):
+      # - `openbao`: upstream OpenBao server and `bao` (web UI inside), for `services.openbao.package`.
+      # - `lldapdecl`: the declarative LLDAP applier from `corbet-infra/chqu` (static x86_64-linux).
+      packages = forAllSystems (
+        system:
+        {
+          openbao = (pkgsFor system).callPackage ./pkgs/openbao/package.nix { };
+        }
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          lldapdecl = (pkgsFor system).callPackage ./pkgs/lldapdecl/package.nix { };
+        }
+      );
 
       lib.certExpiry = import ./lib/cert-expiry.nix;
 
