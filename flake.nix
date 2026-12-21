@@ -90,6 +90,7 @@
       systemManagerModules.packages = ./modules/packages.arch.nix;
       nixosModules.packages = ./modules/packages.nixos.nix;
       systemManagerModules."ca-trust" = ./modules/ca-trust.arch.nix;
+      systemManagerModules."authorized-keys" = ./modules/authorized-keys.arch.nix;
       nixosModules."ca-trust" = ./modules/ca-trust.nixos.nix;
 
       # Prebuilt binaries deployed by this family, fetched by version and checksum (nothing is

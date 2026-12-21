@@ -121,6 +121,16 @@ let
       ;
   };
 
+  authorizedKeys = import ./authorized-keys.nix {
+    inherit
+      lib
+      helpers
+      systemManagerModules
+      systemManagerLib
+      system
+      ;
+  };
+
   # ══ modules-evaluate: every exported module, composed from examples/host ═══════════════════════
   modules-evaluate =
     let
@@ -146,7 +156,8 @@ let
     ++ examples.exampleResults
     ++ usersRegistry.usersRegistryResults
     ++ lldapReconcile.lldapReconcileResults
-    ++ caTrust.caTrustResults;
+    ++ caTrust.caTrustResults
+    ++ authorizedKeys.authorizedKeysResults;
 
   failed = builtins.filter (r: !r.ok) results;
   report = lib.concatMapStringsSep "\n" (r: "  - ${r.name}: ${r.detail}") failed;

@@ -22,7 +22,8 @@ one `nixiam.*` option namespace:
 - the static declarative LLDAP applier (`lldapdecl`), fetched by version and checksum from `corbet-infra/chqu` (`packages.x86_64-linux.lldapdecl`);
 - a certificate and credential expiry checker (`lib.certExpiry`);
 - a minimal non-root OCI image builder (`lib.baoLeafImage`) for jobs that request or renew TLS leaf certificates from an OpenBao PKI mount;
-- internal CA root trust installation (`nixosModules."ca-trust"`, `systemManagerModules."ca-trust"`) for NixOS (`security.pki.certificateFiles`) and Arch/system-manager (`p11-kit` trust-source anchors).
+- internal CA root trust installation (`nixosModules."ca-trust"`, `systemManagerModules."ca-trust"`) for NixOS (`security.pki.certificateFiles`) and Arch/system-manager (`p11-kit` trust-source anchors);
+- SSH authorized_keys convergence (`systemManagerModules."authorized-keys"`) for Arch/system-manager via systemd-tmpfiles `f+` rules.
 
 The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
 no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
@@ -67,6 +68,7 @@ nixiam/
     ca-trust.nix                 # shared option schema: nixiam.caTrust
     ca-trust.nixos.nix           # NixOS backend: nixosModules."ca-trust"
     ca-trust.arch.nix            # Arch/system-manager backend: systemManagerModules."ca-trust"
+    authorized-keys.arch.nix     # Arch/system-manager backend: systemManagerModules."authorized-keys"
   pkgs/
     openbao/                     # package.nix: the OpenBao upstream release, fetched by version and checksum
     lldapdecl/                   # package.nix: the declarative LLDAP applier from corbet-infra/chqu, static musl binary fetched by version and checksum
@@ -78,6 +80,7 @@ nixiam/
     cert-expiry.nix              # fixture checks for lib.certExpiry
     bao-leaf-image.nix           # eval-time checks for lib.baoLeafImage
     ca-trust.nix                 # eval-time checks for nixiam.caTrust
+    authorized-keys.nix          # eval-time checks for nixiam.authorizedKeys
     fixtures.nix                 # shared fixtures
     eval-helpers.nix             # shared evaluation helpers
     posix-purity.nix
@@ -116,6 +119,7 @@ nixiam/
 | `systemManagerModules.default` | `modules/posix.nix` |
 | `systemManagerModules.packages` | `modules/packages.arch.nix` |
 | `systemManagerModules."ca-trust"` | `modules/ca-trust.arch.nix` |
+| `systemManagerModules."authorized-keys"` | `modules/authorized-keys.arch.nix` |
 | `darwinModules.posix` | `modules/posix.nix` |
 | `darwinModules.default` | `modules/posix.nix` |
 | `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and `bao`, the upstream release (static, web UI inside), fetched by version and checksum; nothing is compiled |
@@ -454,6 +458,18 @@ its `drvPath` (for example, a rename placeholder or an insecure dependency).
 
 When `nixiam.caTrust.enable` is `true`, the NixOS backend installs all declared certificates via `security.pki.certificateFiles`, while the system-manager/Arch backend installs each as a p11-kit trust anchor under `/etc/ca-certificates/trust-source/anchors/` and runs `update-ca-trust` on changes.
 
+### `nixiam.authorizedKeys` (`modules/authorized-keys.arch.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.authorizedKeys.enable` | bool | `false` | Enable the systemd-tmpfiles f+ rule generation for `~/.ssh/authorized_keys`. |
+| `nixiam.authorizedKeys.users.<name>.home` | str | none (required) | Absolute home directory path for the user. |
+| `nixiam.authorizedKeys.users.<name>.group` | str | `<name>` | Owning group for the authorized_keys file. |
+| `nixiam.authorizedKeys.users.<name>.mode` | str | `"0600"` | File mode for the authorized_keys file (OpenSSH requires `0600`). |
+| `nixiam.authorizedKeys.users.<name>.keys` | list of str | `[ ]` | Full authorized_keys lines (public keys only), deduplicated. |
+
+On system-manager/Arch, when `enable = true`, this module generates `f+` systemd-tmpfiles rules that create or truncate `~/.ssh/authorized_keys` for each declared user (for example `home = "/srv/example-user"`), so removing a key from the declaration revokes it on the next activation or boot. Private key grants stay outside this public repository.
+
 ## Checks and tests
 
 All checks are evaluation-time. Nothing starts `lldap`, binds a port, performs an OIDC round
@@ -478,6 +494,7 @@ trip, or runs the reconciler script. The four `checks.<system>` outputs are:
 | `users-registry` | A disabled registry builds; a valid `posixIdentity` builds; a dangling `posixIdentity` fails when `nixiam.posix` is imported; the same unresolved reference builds when `nixiam.posix` is not imported; `enable = true` with `acknowledgeRemoval` fails; `examples/users-registry/configuration.nix` evaluates. |
 | `lldap-reconcile` | A disabled reconciler builds; a `credentialFile` inside `/nix/store` fails; one outside the store builds. |
 | `ca-trust` | Seven tests verifying NixOS and system-manager backends: disabled is noop on both; enabled adds correct files on NixOS and anchors on system-manager; missing files fail; invalid anchor names fail; triggers and service configuration are correct. |
+| `authorized-keys` | Six tests verifying system-manager backend: disabled emits no rule; enabled emits correct f+ rule; keys are deduplicated; empty keys fail; embedded newlines fail; relative home paths fail. |
 
 Run the checks locally with:
 
