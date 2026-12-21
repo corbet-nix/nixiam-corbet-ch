@@ -21,7 +21,8 @@ one `nixiam.*` option namespace:
 - the OpenBao server and `bao`, the upstream release fetched by version and checksum (`packages.<system>.openbao`);
 - the static declarative LLDAP applier (`lldapdecl`), fetched by version and checksum from `corbet-infra/chqu` (`packages.x86_64-linux.lldapdecl`);
 - a certificate and credential expiry checker (`lib.certExpiry`);
-- a minimal non-root OCI image builder (`lib.baoLeafImage`) for jobs that request or renew TLS leaf certificates from an OpenBao PKI mount.
+- a minimal non-root OCI image builder (`lib.baoLeafImage`) for jobs that request or renew TLS leaf certificates from an OpenBao PKI mount;
+- internal CA root trust installation (`nixosModules."ca-trust"`, `systemManagerModules."ca-trust"`) for NixOS (`security.pki.certificateFiles`) and Arch/system-manager (`p11-kit` trust-source anchors).
 
 The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
 no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
@@ -63,6 +64,9 @@ nixiam/
     packages.nix                 # backend-neutral baseline package policy
     packages.nixos.nix           # NixOS backend
     packages.arch.nix            # system-manager/Arch backend
+    ca-trust.nix                 # shared option schema: nixiam.caTrust
+    ca-trust.nixos.nix           # NixOS backend: nixosModules."ca-trust"
+    ca-trust.arch.nix            # Arch/system-manager backend: systemManagerModules."ca-trust"
   pkgs/
     openbao/                     # package.nix: the OpenBao upstream release, fetched by version and checksum
     lldapdecl/                   # package.nix: the declarative LLDAP applier from corbet-infra/chqu, static musl binary fetched by version and checksum
@@ -73,6 +77,7 @@ nixiam/
     default.nix                  # modules-evaluate and eval-tests
     cert-expiry.nix              # fixture checks for lib.certExpiry
     bao-leaf-image.nix           # eval-time checks for lib.baoLeafImage
+    ca-trust.nix                 # eval-time checks for nixiam.caTrust
     fixtures.nix                 # shared fixtures
     eval-helpers.nix             # shared evaluation helpers
     posix-purity.nix
@@ -106,9 +111,11 @@ nixiam/
 | `nixosModules.users` | `modules/users.nix` |
 | `nixosModules."lldap-reconcile"` | `modules/lldap-reconcile.nix` |
 | `nixosModules.packages` | `modules/packages.nixos.nix` |
+| `nixosModules."ca-trust"` | `modules/ca-trust.nixos.nix` |
 | `systemManagerModules.posix` | `modules/posix.nix` |
 | `systemManagerModules.default` | `modules/posix.nix` |
 | `systemManagerModules.packages` | `modules/packages.arch.nix` |
+| `systemManagerModules."ca-trust"` | `modules/ca-trust.arch.nix` |
 | `darwinModules.posix` | `modules/posix.nix` |
 | `darwinModules.default` | `modules/posix.nix` |
 | `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and `bao`, the upstream release (static, web UI inside), fetched by version and checksum; nothing is compiled |
@@ -438,6 +445,15 @@ the other names unchanged. `modules/packages.nixos.nix` installs the resolvable 
 its `drvPath` (for example, a rename placeholder or an insecure dependency).
 `modules/packages.arch.nix` writes `nixarch.packages.pacman` and `nixarch.packages.aur`.
 
+### `nixiam.caTrust` (`modules/ca-trust.nix`, `modules/ca-trust.nixos.nix`, `modules/ca-trust.arch.nix`)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixiam.caTrust.enable` | bool | `false` | Enable the installation of internal root CA certificates into the host trust store. |
+| `nixiam.caTrust.anchors` | attrs of path | `{ }` | Map of logical anchor names to public PEM root certificate file paths. Names must match `[a-z0-9][a-z0-9._-]*` and contain no `..`. Each file must exist. |
+
+When `nixiam.caTrust.enable` is `true`, the NixOS backend installs all declared certificates via `security.pki.certificateFiles`, while the system-manager/Arch backend installs each as a p11-kit trust anchor under `/etc/ca-certificates/trust-source/anchors/` and runs `update-ca-trust` on changes.
+
 ## Checks and tests
 
 All checks are evaluation-time. Nothing starts `lldap`, binds a port, performs an OIDC round
@@ -461,6 +477,7 @@ trip, or runs the reconciler script. The four `checks.<system>` outputs are:
 | `example` | `examples/posix-registry/configuration.nix` evaluates. |
 | `users-registry` | A disabled registry builds; a valid `posixIdentity` builds; a dangling `posixIdentity` fails when `nixiam.posix` is imported; the same unresolved reference builds when `nixiam.posix` is not imported; `enable = true` with `acknowledgeRemoval` fails; `examples/users-registry/configuration.nix` evaluates. |
 | `lldap-reconcile` | A disabled reconciler builds; a `credentialFile` inside `/nix/store` fails; one outside the store builds. |
+| `ca-trust` | Seven tests verifying NixOS and system-manager backends: disabled is noop on both; enabled adds correct files on NixOS and anchors on system-manager; missing files fail; invalid anchor names fail; triggers and service configuration are correct. |
 
 Run the checks locally with:
 

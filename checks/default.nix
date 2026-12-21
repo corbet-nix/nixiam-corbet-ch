@@ -30,6 +30,7 @@
   nixpkgs,
   system,
   nixiamModules,
+  systemManagerModules,
   posixModule,
   usersModule,
   lldapReconcileModule,
@@ -108,6 +109,18 @@ let
     inherit helpers fixtures lldapReconcileModule;
   };
 
+  caTrust = import ./ca-trust.nix {
+    inherit
+      lib
+      helpers
+      fixtures
+      nixiamModules
+      systemManagerModules
+      systemManagerLib
+      system
+      ;
+  };
+
   # ══ modules-evaluate: every exported module, composed from examples/host ═══════════════════════
   modules-evaluate =
     let
@@ -132,7 +145,8 @@ let
     ++ backendParity.backendParityResults
     ++ examples.exampleResults
     ++ usersRegistry.usersRegistryResults
-    ++ lldapReconcile.lldapReconcileResults;
+    ++ lldapReconcile.lldapReconcileResults
+    ++ caTrust.caTrustResults;
 
   failed = builtins.filter (r: !r.ok) results;
   report = lib.concatMapStringsSep "\n" (r: "  - ${r.name}: ${r.detail}") failed;

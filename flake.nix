@@ -89,6 +89,8 @@
       darwinModules.default = self.darwinModules.posix;
       systemManagerModules.packages = ./modules/packages.arch.nix;
       nixosModules.packages = ./modules/packages.nixos.nix;
+      systemManagerModules."ca-trust" = ./modules/ca-trust.arch.nix;
+      nixosModules."ca-trust" = ./modules/ca-trust.nixos.nix;
 
       # Prebuilt binaries deployed by this family, fetched by version and checksum (nothing is
       # compiled here):
@@ -115,6 +117,7 @@
           pkgs = pkgsFor system;
           inherit lib nixpkgs system;
           nixiamModules = self.nixosModules;
+          systemManagerModules = self.systemManagerModules;
           posixModule = self.nixosModules.posix;
           usersModule = self.nixosModules.users;
           lldapReconcileModule = self.nixosModules."lldap-reconcile";
