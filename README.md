@@ -19,7 +19,9 @@ one `nixiam.*` option namespace:
   (`lldap-reconcile`) that projects it into a running `lldap` directory;
 - a baseline package policy (`packages`) for the tools used around this infrastructure.
 - the OpenBao server and `bao`, the upstream release fetched by version and checksum (`packages.<system>.openbao`);
-- the static declarative LLDAP applier (`lldapdecl`), fetched by version and checksum from `corbet-infra/chqu` (`packages.x86_64-linux.lldapdecl`).
+- the static declarative LLDAP applier (`lldapdecl`), fetched by version and checksum from `corbet-infra/chqu` (`packages.x86_64-linux.lldapdecl`);
+- a certificate and credential expiry checker (`lib.certExpiry`);
+- a minimal non-root OCI image builder (`lib.baoLeafImage`) for jobs that request or renew TLS leaf certificates from an OpenBao PKI mount.
 
 The POSIX registry is pure data: it declares numbers and derives a `securityContext`, but starts
 no service, creates no Unix account and takes no `pkgs` argument. `users` follows the same
@@ -64,8 +66,13 @@ nixiam/
   pkgs/
     openbao/                     # package.nix: the OpenBao upstream release, fetched by version and checksum
     lldapdecl/                   # package.nix: the declarative LLDAP applier from corbet-infra/chqu, static musl binary fetched by version and checksum
+  lib/
+    cert-expiry.nix              # certificate and credential expiry checker
+    bao-leaf-image.nix           # minimal non-root OpenBao PKI leaf-certificate OCI image builder
   checks/
     default.nix                  # modules-evaluate and eval-tests
+    cert-expiry.nix              # fixture checks for lib.certExpiry
+    bao-leaf-image.nix           # eval-time checks for lib.baoLeafImage
     fixtures.nix                 # shared fixtures
     eval-helpers.nix             # shared evaluation helpers
     posix-purity.nix
@@ -106,12 +113,16 @@ nixiam/
 | `darwinModules.default` | `modules/posix.nix` |
 | `packages.<system>.openbao` | `pkgs/openbao/`: the OpenBao server and `bao`, the upstream release (static, web UI inside), fetched by version and checksum; nothing is compiled |
 | `packages.x86_64-linux.lldapdecl` | `pkgs/lldapdecl/`: the declarative LLDAP applier from `corbet-infra/chqu`, static musl binary fetched by version and checksum; nothing is compiled |
+| `lib.certExpiry` | `lib/cert-expiry.nix`: certificate and credential expiry checker |
+| `lib.baoLeafImage` | `lib/bao-leaf-image.nix`: minimal non-root OCI image builder for OpenBao PKI leaf-certificate jobs |
 | `checks.<system>.modules-evaluate` | full NixOS evaluation of every exported module |
 | `checks.<system>.eval-tests` | evaluation-time test groups |
+| `checks.<system>.cert-expiry` | fixture checks for `lib.certExpiry` |
+| `checks.<system>.bao-leaf-image` | eval-time checks for `lib.baoLeafImage` |
 | `formatter.<system>` | `nixfmt-rfc-style` |
 
 The supported systems are `x86_64-linux` and `aarch64-linux`. The flake has no
-`homeManagerModules` and no `lib` output.
+`homeManagerModules` output.
 
 `modules/posix.nix` is the only module exported to all three module systems, because it uses
 only `options` and `config.assertions`. `modules/users.nix` is pure data too, but is exported
@@ -430,7 +441,9 @@ its `drvPath` (for example, a rename placeholder or an insecure dependency).
 ## Checks and tests
 
 All checks are evaluation-time. Nothing starts `lldap`, binds a port, performs an OIDC round
-trip, or runs the reconciler script. The two `checks.<system>` outputs are:
+trip, or runs the reconciler script. The four `checks.<system>` outputs are:
+- `cert-expiry` runs fixture checks for `lib.certExpiry`.
+- `bao-leaf-image` verifies `lib.baoLeafImage` defaults, `name`/`tag` overrides, and clean derivation evaluation.
 
 - `modules-evaluate` composes every value of `nixosModules` together with
   `examples/host/configuration.nix` in one NixOS evaluation and forces
